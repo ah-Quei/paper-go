@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>PDF Extractor Viewer</title>
+    <link rel="stylesheet" href="styles.css" />
+    <!-- KaTeX for math rendering -->
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css"
+    />
+    <script
+      defer
+      src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"
+    ></script>
+    <script
+      defer
+      src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"
+    ></script>
+    <!-- marked for markdown reading mode -->
+    <script
+      defer
+      src="https://cdn.jsdelivr.net/npm/marked@11.1.1/marked.min.js"
+    ></script>
+    <!-- DOMPurify to sanitize extracted/markdown HTML -->
+    <script
+      defer
+      src="https://cdn.jsdelivr.net/npm/dompurify@3.0.6/dist/purify.min.js"
+    ></script>
+    <!-- pdf.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="data.js"></script>
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="brand">
+        <div class="logo">P</div>
+        <div class="title-text">
+          <span id="paperTitle">Loading…</span>
+          <span class="sub"> · PDF Extractor</span>
+        </div>
+      </div>
+
+      <div class="header-spacer"></div>
+
+      <div class="legend" id="legend"></div>
+
+      <div class="page-indicator">
+        Page <b id="curPage">–</b> / <b id="totalPages">–</b>
+      </div>
+
+      <div class="tool-group" title="Zoom">
+        <button class="tool-btn" id="zoomOut" title="Zoom out">−</button>
+        <span class="zoom-label" id="zoomLabel">100%</span>
+        <button class="tool-btn" id="zoomIn" title="Zoom in">+</button>
+        <button class="tool-btn" id="zoomFit" title="Fit width">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+          >
+            <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="view-toggle" id="viewToggle">
+        <button data-view="preview" class="active">Preview</button>
+        <button data-view="markdown">Markdown</button>
+      </div>
+
+      <div class="tool-group" title="Thumbnails">
+        <button class="tool-btn" id="thumbToggle" title="Toggle thumbnails">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+          >
+            <rect x="3" y="3" width="6" height="6" rx="1" />
+            <rect x="3" y="15" width="6" height="6" rx="1" />
+            <rect x="15" y="3" width="6" height="6" rx="1" />
+            <rect x="15" y="15" width="6" height="6" rx="1" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside class="thumb-strip" id="thumbStrip"></aside>
+
+      <section class="panel pdf-panel show-boxes" id="pdfPanel">
+        <div class="pdf-scroll" id="pdfScroll"></div>
+        <div class="pdf-floats">
+          <button class="tool-btn" id="floatZoomOut" title="Zoom out">−</button>
+          <span class="zoom-label" id="floatZoomLabel">100%</span>
+          <button class="tool-btn" id="floatZoomIn" title="Zoom in">+</button>
+        </div>
+        <div class="loading" id="pdfLoading">
+          <div class="spinner"></div>
+          <div>Loading PDF…</div>
+        </div>
+      </section>
+
+      <div class="splitter" id="splitter"></div>
+
+      <section class="panel content-panel" id="contentPanel">
+        <div class="content-scroll" id="contentScroll">
+          <h1 class="paper-title" id="contentTitle"></h1>
+          <div class="paper-meta" id="contentMeta"></div>
+          <div class="content-body" id="contentBody"></div>
+        </div>
+      </section>
+    </main>
+
+    <script src="app.js"></script>
+  </body>
+</html>

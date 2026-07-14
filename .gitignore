@@ -1,0 +1,15 @@
+# MinerU raw input + output data (large, regenerable)
+*.pdf
+*-*/
+
+# temporary screenshots / debug images
+*.png
+
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
