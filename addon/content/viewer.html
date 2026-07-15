@@ -4,42 +4,25 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="data:," />
-    <title>PDF Extractor Viewer</title>
-    <link rel="stylesheet" href="styles.css" />
-    <!-- KaTeX for math rendering -->
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css"
-    />
-    <script
-      defer
-      src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"
-    ></script>
-    <script
-      defer
-      src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"
-    ></script>
-    <!-- marked for markdown reading mode -->
-    <script
-      defer
-      src="https://cdn.jsdelivr.net/npm/marked@11.1.1/marked.min.js"
-    ></script>
-    <!-- DOMPurify to sanitize extracted/markdown HTML -->
-    <script
-      defer
-      src="https://cdn.jsdelivr.net/npm/dompurify@3.0.6/dist/purify.min.js"
-    ></script>
-    <!-- pdf.js -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-    <script src="data.js"></script>
+    <title>MinerU Viewer</title>
+    <!-- viewer UI styles -->
+    <link rel="stylesheet" href="viewer.css" />
+    <!-- KaTeX (bundled locally) -->
+    <link rel="stylesheet" href="lib/katex/katex.min.css" />
+    <script defer src="lib/katex/katex.min.js"></script>
+    <script defer src="lib/katex/auto-render.min.js"></script>
+    <!-- DOMPurify (bundled) -->
+    <script defer src="lib/purify.min.js"></script>
+    <!-- pdf.js (bundled) -->
+    <script src="lib/pdf.min.js"></script>
   </head>
   <body>
     <header class="app-header">
       <div class="brand">
-        <div class="logo">P</div>
+        <div class="logo">M</div>
         <div class="title-text">
           <span id="paperTitle">Loading…</span>
-          <span class="sub"> · PDF Extractor</span>
+          <span class="sub"> · MinerU Viewer</span>
         </div>
       </div>
 
@@ -65,11 +48,6 @@
             <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
           </svg>
         </button>
-      </div>
-
-      <div class="view-toggle" id="viewToggle">
-        <button data-view="preview" class="active">Preview</button>
-        <button data-view="markdown">Markdown</button>
       </div>
 
       <div class="tool-group" title="Thumbnails">
@@ -116,6 +94,19 @@
       </section>
     </main>
 
-    <script src="app.js"></script>
+    <!--
+      PAPER_DATA is injected by the host (Zotero tab) via
+      iframe.contentWindow.PAPER_DATA before viewer.js runs.
+      For standalone dialog mode it falls back to window.arguments[0].
+      For plain-browser testing it falls back to window.PAPER_DATA.
+    -->
+    <script>
+      (function () {
+        if (window.arguments && window.arguments[0]) {
+          window.PAPER_DATA = window.arguments[0];
+        }
+      })();
+    </script>
+    <script src="viewer.js"></script>
   </body>
 </html>

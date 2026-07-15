@@ -2,7 +2,7 @@
 *.pdf
 *-*/
 
-# temporary screenshots / debug images
+# screenshots / debug images
 *.png
 
 # OS / editor clutter
@@ -13,3 +13,5 @@ Thumbs.db
 *~
 .idea/
 .vscode/
+node_modules/
+.scaffold/

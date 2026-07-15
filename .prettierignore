@@ -1,0 +1,5 @@
+# Vendored minified libraries — do not format
+addon/content/lib/
+
+# Build output
+.scaffold/
