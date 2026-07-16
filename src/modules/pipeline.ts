@@ -13,7 +13,7 @@ import {
   type ExtractedData,
 } from "./zip-cache";
 import { buildPaperData } from "./build-data";
-import { openViewer } from "./viewer-window";
+import { openReaderViewer } from "./reader-window";
 
 /** Resolve the selected item to a PDF attachment path (or null).
  *  Accepts the MenuManager context object when invoked from a menu; falls
@@ -139,7 +139,7 @@ export async function extractAndShow(
       blockList: extracted.blockList,
     });
 
-    await openViewer(paperData, extracted.originPdfPath);
+    await openReaderViewer(paperData, item);
   } catch (e: any) {
     popup.changeLine({
       text: `${getString("progress-failed")}: ${e?.message || e}`,

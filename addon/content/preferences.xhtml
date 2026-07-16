@@ -122,6 +122,110 @@
     style="color: var(--fill-secondary); font-size: 11px"
   ></html:label>
 </groupbox>
+
+<!-- AI Translation Settings -->
+<groupbox>
+  <label><html:h2>AI翻译设置</html:h2></label>
+
+  <hbox>
+    <html:label for="zotero-prefpane-__addonRef__-aiBaseUrl">API Base URL:</html:label>
+  </hbox>
+  <html:input
+    type="text"
+    id="zotero-prefpane-__addonRef__-aiBaseUrl"
+    preference="aiBaseUrl"
+    placeholder="https://api.openai.com/v1"
+    style="width: 100%"
+  ></html:input>
+
+  <hbox style="margin-top: 12px">
+    <html:label for="zotero-prefpane-__addonRef__-aiApiKey">API Key:</html:label>
+  </hbox>
+  <html:input
+    type="password"
+    id="zotero-prefpane-__addonRef__-aiApiKey"
+    preference="aiApiKey"
+    style="width: 100%"
+  ></html:input>
+
+  <hbox style="margin-top: 12px">
+    <html:label for="zotero-prefpane-__addonRef__-aiModelId">Model ID:</html:label>
+  </hbox>
+  <html:input
+    type="text"
+    id="zotero-prefpane-__addonRef__-aiModelId"
+    preference="aiModelId"
+    placeholder="gpt-4o"
+    style="width: 100%"
+  ></html:input>
+
+  <hbox style="margin-top: 12px">
+    <html:label for="zotero-prefpane-__addonRef__-aiMaxTokens">Max Output Tokens:</html:label>
+  </hbox>
+  <html:input
+    type="number"
+    id="zotero-prefpane-__addonRef__-aiMaxTokens"
+    preference="aiMaxTokens"
+    value="16384"
+    style="width: 100%"
+  ></html:input>
+
+  <hbox style="margin-top: 12px">
+    <html:label for="zotero-prefpane-__addonRef__-aiContextTokens">Context Window Tokens:</html:label>
+  </hbox>
+  <html:input
+    type="number"
+    id="zotero-prefpane-__addonRef__-aiContextTokens"
+    preference="aiContextTokens"
+    value="128000"
+    style="width: 100%"
+  ></html:input>
+
+  <hbox style="margin-top: 12px">
+    <html:label for="zotero-prefpane-__addonRef__-aiTranslationPrompt">翻译提示词：</html:label>
+  </hbox>
+  <html:textarea
+    id="zotero-prefpane-__addonRef__-aiTranslationPrompt"
+    preference="aiTranslationPrompt"
+    rows="15"
+    style="width: 100%; font-family: monospace; font-size: 12px;"
+    placeholder="你是一位资深的学术论文翻译专家..."
+  ></html:textarea>
+  <html:label style="color: var(--fill-secondary); font-size: 11px;">
+    自定义翻译指导提示词（内置的块结构保持规则会自动添加）
+  </html:label>
+
+  <hbox style="margin-top: 12px">
+    <html:label for="zotero-prefpane-__addonRef__-aiRetryCount">重试次数：</html:label>
+  </hbox>
+  <html:input
+    type="number"
+    id="zotero-prefpane-__addonRef__-aiRetryCount"
+    preference="aiRetryCount"
+    value="3"
+    min="1"
+    max="10"
+    style="width: 100%"
+  ></html:input>
+
+  <hbox style="margin-top: 12px">
+    <html:label for="zotero-prefpane-__addonRef__-aiTemperature">Temperature：</html:label>
+  </hbox>
+  <html:input
+    type="number"
+    id="zotero-prefpane-__addonRef__-aiTemperature"
+    preference="aiTemperature"
+    value="0.3"
+    min="0"
+    max="2"
+    step="0.1"
+    style="width: 100%"
+  ></html:input>
+  <html:label style="color: var(--fill-secondary); font-size: 11px;">
+    较低的值（如0.3）使翻译更稳定，较高的值（如0.8）使翻译更多样
+  </html:label>
+</groupbox>
+
 <vbox>
   <html:label
     data-l10n-id="pref-help"

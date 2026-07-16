@@ -14,6 +14,14 @@ declare namespace _ZoteroTypes {
       "isOcr": boolean;
       "language": string;
       "pageRanges": string;
+      "aiBaseUrl": string;
+      "aiApiKey": string;
+      "aiModelId": string;
+      "aiMaxTokens": number;
+      "aiContextTokens": number;
+      "aiTranslationPrompt": string;
+      "aiRetryCount": number;
+      "aiTemperature": number;
     };
   }
 }

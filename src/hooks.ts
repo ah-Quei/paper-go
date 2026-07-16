@@ -1,6 +1,11 @@
 import { initLocale } from "./utils/locale";
 import { registerPrefs } from "./modules/prefs-ui";
 import { registerItemMenu } from "./modules/menu";
+import {
+  registerReaderPanel,
+  unregisterReaderPanel,
+} from "./modules/reader-panel";
+import { registerAutoSetup, unregisterAutoSetup } from "./modules/auto-setup";
 import { createZToolkit } from "./utils/ztoolkit";
 
 async function onStartup() {
@@ -19,6 +24,16 @@ async function onStartup() {
     registerPrefs();
   } catch (e) {
     ztoolkit.log("registerPrefs failed", e);
+  }
+  try {
+    registerReaderPanel();
+  } catch (e) {
+    ztoolkit.log("registerReaderPanel failed", e);
+  }
+  try {
+    registerAutoSetup();
+  } catch (e) {
+    ztoolkit.log("registerAutoSetup failed", e);
   }
 
   await Promise.all(
@@ -53,6 +68,16 @@ async function onMainWindowUnload(_win: Window): Promise<void> {
 }
 
 function onShutdown(): void {
+  try {
+    unregisterReaderPanel();
+  } catch (e) {
+    ztoolkit.log("unregisterReaderPanel failed", e);
+  }
+  try {
+    unregisterAutoSetup();
+  } catch (e) {
+    ztoolkit.log("unregisterAutoSetup failed", e);
+  }
   ztoolkit.unregisterAll();
   addon.data.alive = false;
   // @ts-expect-error - Plugin instance is not typed

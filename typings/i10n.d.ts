@@ -5,6 +5,8 @@
 export type FluentMessageId =
   | 'menuitem-mineru-reparse'
   | 'menuitem-mineru-view'
+  | 'mineruviewer-reader-panel-head'
+  | 'mineruviewer-reader-panel-sidenav'
   | 'pref-apikey'
   | 'pref-apikey-help'
   | 'pref-enableFormula'
