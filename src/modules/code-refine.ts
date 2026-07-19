@@ -17,7 +17,7 @@
  * Policy: every extract-pipeline run with an AI key → always call the model.
  * No "already refined, skip" short-circuit. No key → leave MinerU output as-is.
  *
- * Only invoked from the extract pipeline — not on reader open / auto-setup.
+ * Only invoked from the extract pipeline — not on reader open.
  */
 
 import { getAIConfig } from "./ai-settings";

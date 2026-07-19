@@ -1,30 +1,31 @@
 # Zotero MinerU Viewer
 
-A Zotero 7 plugin that parses PDF attachments with the [MinerU](https://mineru.net) cloud API and displays the result side-by-side with the original PDF — reproducing the MinerU online extractor experience inside Zotero.
+A Zotero 7+ plugin that parses PDF attachments with the [MinerU](https://mineru.net) cloud API and shows the extracted content in the **native PDF reader sidebar**, with optional AI translation and PDF region highlighting.
 
 ```
 Right-click a PDF attachment → "View with MinerU"
-    → uploads to MinerU cloud (or uses cache) → downloads results
-    → opens a dual-pane viewer window:
-       original PDF (pdf.js) ⇄ extracted content (KaTeX/HTML)
-       hover to highlight · click to pin & jump
+    → uploads to MinerU cloud (or uses cache) → optional LLM code-block refine
+    → opens the native Zotero PDF reader
+       · left/main: original PDF with bbox overlays
+       · sidenav “MinerU”: extracted HTML/KaTeX + AI translate / reprocess
 ```
 
 ## Features
 
-- **Dual-pane viewer** — original PDF (pdf.js, zoomable, thumbnails) on the left; extracted content (headings, paragraphs, figures, tables, code, references, KaTeX math) on the right.
-- **Bidirectional linking** — hover a content block to highlight its region on the PDF; hover a PDF region to scroll to its content block. Click to pin.
-- **Paragraph-merge highlighting** — paragraphs MinerU assembled from separate fragments are tinted on both sides.
-- **MinerU cloud API** — configure your API key in Preferences; the plugin uploads the PDF, polls for completion, and caches results locally (keyed on file size + mtime) so re-opening is instant and doesn't consume your daily quota.
-- **View toggle** — _Preview_ (linked, interactive) ↔ _Markdown_ (clean reading view of `full.md`).
-- **All dependencies bundled** — pdf.js, KaTeX, marked, DOMPurify are packaged in the plugin; works offline after first setup.
+- **Native reader integration** — MinerU results appear as a reader sidenav panel (not a separate dual-pane window).
+- **Bidirectional linking** — hover/click a content block to highlight its region on the PDF (and the reverse).
+- **Paragraph-merge highlighting** — fragments MinerU merged into one block are tinted together.
+- **MinerU cloud API** — configure your API key in Preferences; results are cached under `mineru-viewer-cache/<size>_<mtime>/` so re-opening is free.
+- **Optional code refine** — when an AI API key is set, code blocks are cleaned (and mis-tagged tables can be fixed) once after MinerU, with artifacts synced on disk.
+- **AI translation** — translate filtered blocks in the sidenav; cache is per-paper (`translation_cache.json`) and keyed by content hash + model + prompt.
+- **Bundled assets** — KaTeX, highlight.js, DOMPurify ship with the plugin.
 
 ## Setup
 
 ### Get a MinerU API key
 
 1. Sign in at [mineru.net](https://mineru.net)
-2. Go to **User Center → API Token** ([mineru.net/user-center/api-token](https://mineru.net/user-center/api-token))
+2. Go to **User Center → API Token**
 3. Copy your token
 
 ### Install the plugin
@@ -34,16 +35,18 @@ Right-click a PDF attachment → "View with MinerU"
    ```bash
    npm install
    npm run build
-   # → .scaffold/build/miner-u-viewer.xpi
+   # → .scaffold/build/*.xpi
    ```
 
-2. In Zotero: **Tools → Add-ons → gear icon → Install Add-on From File…** → select the `.xpi`
-3. Open **Preferences → MinerU Viewer** and paste your API key
+2. In Zotero: **Tools → Add-ons → gear icon → Install Add-on From File…**
+3. Open **Preferences → MinerU Viewer** and paste your API key (and optional AI settings for translation / code refine)
 
 ### Development
 
 ```bash
 npm install
+npm run dev      # build + launch Zotero with a clean library session
+# or
 npm start        # zotero-plugin serve — hot-reload into a Zotero dev profile
 ```
 
@@ -54,53 +57,59 @@ Requires Zotero 7+ (Firefox 115 ESR engine).
 ```
 Zotero item (PDF attachment)
   │
-  ├─ cache hit? (DataDirectory/mineru-viewer-cache/<size_mtime>/.done)
+  ├─ cache hit? (DataDirectory/mineru-viewer-cache/<size>_<mtime>/.done)
   │    └─ yes → skip API, reuse extracted data
   │
   ├─ no → mineru-client.ts
   │        POST /file-urls/batch  → pre-signed upload URL + batch_id
-  │        PUT  PDF binary         → upload (no extra headers; S3 signature)
-  │        GET  /extract-results/batch/{id}  → poll until "done" → full_zip_url
+  │        PUT  PDF binary
+  │        GET  /extract-results/batch/{id}  → full_zip_url
   │
-  ├─ zip-cache.ts: download zip → nsIZipReader extract → cache dir
+  ├─ zip-cache.ts: download zip → extract → cache dir
   │
-  ├─ build-data.ts: content_list.json + layout.json → PAPER_DATA object
-  │   (ported 1:1 from the standalone build_data.py)
+  ├─ code-refine.ts (optional, if AI API key set)
+  │        LLM cleanup of code blocks; sync content_list / full.md / layout
   │
-  └─ viewer-window.ts: open chrome window → inject PAPER_DATA via window.arguments
-      viewer.html/js render the dual-pane viewer (pdf.js + KaTeX + marked + DOMPurify)
+  ├─ build-data.ts: content_list + layout → PAPER_DATA
+  │
+  └─ reader-window.ts
+         open native PDF reader
+         inject reader-overlay (bbox) + reader-panel iframe (markdown / translate)
 ```
 
 ## Project structure
 
 ```
 ├── addon/                        # plugin package (built into .xpi)
-│   ├── manifest.json             # manifest_version 2, applications.zotero
-│   ├── bootstrap.js              # lifecycle hooks (startup/shutdown/window)
-│   ├── prefs.js                  # default preference values
+│   ├── manifest.json
+│   ├── bootstrap.js
+│   ├── prefs.js
 │   ├── content/
-│   │   ├── viewer.html           # dual-pane viewer page
-│   │   ├── viewer.js             # viewer logic (from standalone app.js)
-│   │   ├── viewer.css            # viewer styles
-│   │   ├── preferences.xhtml     # API key / model / language settings
-│   │   ├── lib/                  # bundled: pdf.js, KaTeX, marked, DOMPurify
+│   │   ├── reader-panel.html/js/css   # sidenav: content + AI translation
+│   │   ├── preferences.xhtml
+│   │   ├── lib/                       # KaTeX, highlight.js, DOMPurify
 │   │   └── icons/
-│   └── locale/{en-US,zh-CN}/     # Fluent localization
-├── src/                          # TypeScript plugin source (esbuild → scripts/)
-│   ├── index.ts                  # plugin entry, creates Addon instance
-│   ├── addon.ts                  # Addon class (state + hooks)
-│   ├── hooks.ts                  # lifecycle dispatch
+│   └── locale/{en-US,zh-CN}/
+├── src/
+│   ├── index.ts / addon.ts / hooks.ts
 │   ├── utils/{prefs,locale,ztoolkit}.ts
 │   └── modules/
-│       ├── menu.ts               # right-click menu (Zotero.MenuManager)
-│       ├── prefs-ui.ts           # preferences pane registration
-│       ├── mineru-client.ts      # MinerU cloud API (upload + poll)
-│       ├── zip-cache.ts          # download + unzip + cache
-│       ├── build-data.ts         # MinerU JSON → PAPER_DATA (ported from Python)
-│       ├── viewer-window.ts      # open viewer chrome window + inject data
-│       └── pipeline.ts           # orchestrator: menu → API → build → viewer
-├── typings/                      # Gecko globals, prefs types
-├── zotero-plugin.config.ts       # scaffold config
+│       ├── menu.ts              # right-click View / Re-parse
+│       ├── prefs-ui.ts
+│       ├── pipeline.ts          # menu → extract → refine → open reader
+│       ├── mineru-client.ts
+│       ├── zip-cache.ts
+│       ├── code-refine.ts       # optional post-MinerU LLM code cleanup
+│       ├── code-lang.ts
+│       ├── build-data.ts        # MinerU JSON → PAPER_DATA
+│       ├── paper-store.ts       # in-memory paper entries + panel activation
+│       ├── reader-window.ts     # native reader session, cache I/O, bridge
+│       ├── reader-panel.ts      # ItemPane section registration
+│       ├── reader-overlay.ts    # PDF bbox overlays
+│       ├── reader-theme.ts      # sync reader theme into panel
+│       └── ai-settings.ts       # AI prefs for translation / refine
+├── typings/
+├── zotero-plugin.config.ts
 └── package.json
 ```
 

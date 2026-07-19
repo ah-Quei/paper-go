@@ -29,5 +29,4 @@ export type FluentMessageId =
   | 'progress-failed'
   | 'progress-no-apikey'
   | 'progress-parsing'
-  | 'progress-uploading'
-  | 'viewer-window-title';
+  | 'progress-uploading';

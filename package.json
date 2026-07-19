@@ -2,7 +2,7 @@
   "name": "zotero-mineru-viewer",
   "type": "module",
   "version": "0.1.0",
-  "description": "View MinerU-parsed PDFs side-by-side with the original in Zotero",
+  "description": "Parse PDFs with MinerU and show extracted content + AI translation in the Zotero reader sidebar",
   "config": {
     "addonName": "MinerU Viewer",
     "addonID": "mineruviewer@paper-go",
@@ -28,7 +28,6 @@
     "update-deps": "npm update --save"
   },
   "dependencies": {
-    "playwright": "^1.61.1",
     "zotero-plugin-toolkit": "^5.1.0-beta.13"
   },
   "devDependencies": {

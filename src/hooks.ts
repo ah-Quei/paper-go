@@ -29,8 +29,7 @@ async function onStartup() {
   } catch (e) {
     ztoolkit.log("registerReaderPanel failed", e);
   }
-  // Intentionally NOT registering auto-setup: the MinerU sidebar tab should
-  // only appear after the user right-clicks "View with MinerU".
+  // MinerU sidebar tab appears only after right-click "View with MinerU".
 
   await Promise.all(
     Zotero.getMainWindows().map((win) => onMainWindowLoad(win)),

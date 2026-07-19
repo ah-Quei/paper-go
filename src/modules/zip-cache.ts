@@ -20,11 +20,16 @@ async function ensureDir(path: string): Promise<void> {
   }
 }
 
-/** Cheap hash: file mtime. Good enough to detect a changed PDF (renamed
- *  files get a new path → new cache entry). */
+/** Cache key: size + mtime (seconds). Stronger than mtime alone so two
+ *  different PDFs that share the same second don't collide. */
 async function pdfHash(pdfPath: string): Promise<string> {
-  const stat = await IOUtils.stat(pdfPath);
-  return `${Math.floor((stat.lastModified || 0) / 1000)}`;
+  const stat = (await IOUtils.stat(pdfPath)) as {
+    size?: number;
+    lastModified?: number;
+  };
+  const size = Number(stat.size ?? 0);
+  const mtimeSec = Math.floor((stat.lastModified || 0) / 1000);
+  return `${size}_${mtimeSec}`;
 }
 
 /** Extract a zip (nsIZipReader) into destDir. All needed subdirs are created
