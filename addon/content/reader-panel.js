@@ -877,102 +877,25 @@ function onHostMessage(event) {
 }
 
 /* ---------- AI config + prompts ---------- */
+/**
+ * AI config is injected by chrome (ai-settings.getPanelAIConfig).
+ * Rules + default prompt live only in src/modules/ai-settings.ts.
+ */
 function getAIConfig() {
   const config = state.data?.aiConfig || {};
   return {
     baseUrl: config.baseUrl || "https://api.openai.com/v1",
     apiKey: config.apiKey || "",
     modelId: config.modelId || "gpt-4o",
-    maxTokens: parseInt(config.maxTokens) || 16384,
-    contextTokens: parseInt(config.contextTokens) || 128000,
-    translationPrompt:
-      config.translationPrompt || getDefaultTranslationPrompt(),
-    retryCount: parseInt(config.retryCount) || 3,
+    maxTokens: parseInt(config.maxTokens, 10) || 16384,
+    contextTokens: parseInt(config.contextTokens, 10) || 128000,
+    translationPrompt: config.translationPrompt || "",
+    builtinSystemRules: config.builtinSystemRules || "",
+    userPromptFrame: config.userPromptFrame || "",
+    retryCount: parseInt(config.retryCount, 10) || 3,
     temperature: parseFloat(config.temperature) || 0.3,
   };
 }
-
-function getDefaultTranslationPrompt() {
-  return `你是一位资深的学术论文翻译专家，精通中英文学术翻译，尤其擅长计算机科学、人工智能、软件工程等领域的论文翻译。
-
-## 翻译要求
-
-1. **准确性**：忠实于原文含义，不遗漏、不添加
-2. **学术性**：使用标准的中文学术表达，避免口语化
-3. **专业性**：专业术语首次出现时加英文注释，如：MBG（修改行为图）
-4. **流畅性**：翻译后语句通顺，符合中文表达习惯
-5. **一致性**：全文术语翻译保持一致
-
-## 术语处理
-
-- 首次出现的专业术语：中文（English）
-- 后续出现：直接使用中文
-- 常见缩写保持原文：API、CPU、GPU、LLM、NLP、ML等
-- 模型/算法名称保持原文：BERT、GPT、Transformer、ResNet等
-- 数据集名称保持原文：ImageNet、COCO、MNIST等
-- 框架/工具名称保持原文：PyTorch、TensorFlow、Docker等
-
-## 数学公式
-
-- LaTeX公式保持原样，绝对不修改任何公式内容
-- 行内公式：$...$，块级公式：$$...$$
-- 数学符号保持原样，下标必须保留花括号：$q_{0}$，上标：$x^{2}$
-
-## 代码
-
-- 代码块保持原样，不翻译；代码注释可以翻译
-
-## 句式规范
-
-- 被动语态可转换为主动语态，长句可适当拆分
-- 图表引用保持原格式：Figure 1 → 图1，Table 2 → 表2
-
-## 参考文献
-
-- 只翻译论文标题部分，作者姓名、期刊名、会议名、出版商、页码、URL、DOI等保持原样`;
-}
-
-const BUILTIN_SYSTEM_RULES = `
-## 块结构保持规则（核心要求）
-
-### 核心原则
-输入由多个 <block id="N"> 标签组成，你必须为每个块返回翻译，
-保持相同的 <block> 结构。块的数量和顺序必须完全一致！
-
-### 块类型说明
-- type="text": 文本内容，需要翻译
-- type="caption": 图片/表格/代码的标题，需要翻译
-- type="image": 图片块，保持原样，不翻译
-- type="skip": 跳过翻译的块（如表格体、代码体），保持原样返回
-
-### 块内 HTML 注释（极重要）
-输入中可能出现如下注释，例如：
-  <!-- META: 这是标题。仅供模型理解，禁止写入译文 -->
-这些 <!-- ... --> 是**只给你看的内部提示**，用来说明该块角色（标题/参考文献/图注等）。
-- 必须阅读并遵守提示含义
-- **绝对禁止**把注释本身、META、或「这是标题」等提示文字写进译文
-- 译文里只保留对正文/标题/caption 的翻译结果
-
-### 不完整句子处理
-当遇到被图片分割的不完整句子时，将完整句子放在上一个块，当前块放补全后的翻译，绝对不能返回空内容！
-
-### 返回格式
-必须严格按照以下格式返回，每个块都要有：
-
-<block id="0">
-翻译内容...
-</block>
-
-<block id="1" skip="true">
-[图片: xxx.png]
-</block>
-
-返回的 <block> 内**不要**包含任何 <!-- --> 注释。
-
-### 绝对禁止
-- 返回空内容！跳过某个块！合并多个块！改变块的顺序！对skip="true"的块进行翻译！
-- 把 <!-- ... --> 提示符号或提示文案复制进译文！
-`;
 
 /* ---------- block extraction ---------- */
 function extractTextFromHtml(html) {
@@ -1135,26 +1058,43 @@ function formatBlocksForAI(blocks) {
 }
 
 function buildSystemPrompt(config) {
-  return `${BUILTIN_SYSTEM_RULES}\n\n${config.translationPrompt}`;
-}
-function buildUserPrompt(blocks, paperInfo) {
-  return `请翻译以下学术论文内容。
+  const rules = (config.builtinSystemRules || "").trim();
+  const style = (config.translationPrompt || "").trim();
+  if (!rules) {
+    console.warn(
+      "[Panel] aiConfig.builtinSystemRules missing — chrome inject incomplete",
+    );
+  }
+  return rules ? `${rules}
 
-## 论文信息
+${style}` : style;
+}
+
+function buildUserPrompt(blocks, paperInfo) {
+  const formatted = formatBlocksForAI(blocks);
+  const frame = (getAIConfig().userPromptFrame || "").trim();
+  if (frame) {
+    return frame
+      .replace(/\{\{TITLE\}\}/g, paperInfo.title || "未知")
+      .replace(/\{\{COUNT\}\}/g, String(blocks.length))
+      .replace(/\{\{BLOCKS\}\}/g, formatted);
+  }
+  // Minimal fallback if chrome did not inject the frame (should not happen).
+  console.warn("[Panel] aiConfig.userPromptFrame missing — using minimal fallback");
+  return (
+    `请翻译以下学术论文内容。
+
 标题：${paperInfo.title || "未知"}
 
-## 关于块内注释
-若块中出现 <!-- META: ... -->，那是给你的角色提示（如「这是标题」），不是正文。
-翻译时忽略注释文字本身，且输出中不得出现 <!-- --> 或 META 提示内容。
+` +
+    `共 ${blocks.length} 个块：
+${formatted}
 
-## 待翻译内容（共 ${blocks.length} 个块）
-${formatBlocksForAI(blocks)}
-
-请严格按照 <block id="N">...</block> 格式返回，必须包含全部 ${blocks.length} 个块。
-跳过翻译的块（skip="true"）保持原样返回。
-每个 <block> 内只写译文正文，不要写任何 HTML 注释。
-`;
+` +
+    `请按 <block id="N">...</block> 返回全部块；勿输出 HTML 注释。`
+  );
 }
+
 
 /* ---------- cache (postMessage to chrome host) ---------- */
 function hashString(str) {

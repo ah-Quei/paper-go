@@ -8,7 +8,7 @@
  *  - opens the native reader via Zotero.Reader.open
  *  - owns the per-item ReaderSession that bridges the sidebar panel iframe
  *    and the bbox overlay in the native reader
- *  - handles translation-cache file I/O (postMessage from the panel iframe)
+ *  - relays translation-cache I/O to paper-translation-cache (panel postMessage)
  */
 
 import { config } from "../../package.json";
@@ -33,10 +33,12 @@ import {
   watchReaderTheme,
   type ReaderThemeColors,
 } from "./reader-theme";
-
-
-/** Translation cache file name stored alongside MinerU extraction results. */
-const TRANSLATION_CACHE_FILE = "translation_cache.json";
+import { getPanelAIConfig } from "./ai-settings";
+import {
+  loadPaperTranslationCache,
+  savePaperTranslationCache,
+  clearPaperTranslationCache,
+} from "./paper-translation-cache";
 
 /** Compute the cache directory for this paper from paperData.dataDir. */
 export function getCacheDirFromDataDir(dataDir: string): string | null {
@@ -56,68 +58,6 @@ export function getCacheDirFromDataDir(dataDir: string): string | null {
     "mineru-viewer-cache",
     dirName,
   );
-}
-
-async function loadTranslationCache(cacheDir: string): Promise<any | null> {
-  try {
-    const cacheFile = PathUtils.join(cacheDir, TRANSLATION_CACHE_FILE);
-    if (!(await IOUtils.exists(cacheFile))) return null;
-    const text = await IOUtils.readUTF8(cacheFile);
-    return JSON.parse(text);
-  } catch (e) {
-    ztoolkit.log("[MinerU] Failed to load translation cache:", e);
-    return null;
-  }
-}
-
-async function saveTranslationCache(
-  cacheDir: string,
-  cacheData: any,
-): Promise<void> {
-  try {
-    const cacheFile = PathUtils.join(cacheDir, TRANSLATION_CACHE_FILE);
-    await IOUtils.writeUTF8(cacheFile, JSON.stringify(cacheData, null, 2));
-    ztoolkit.log("[MinerU] Translation cache saved to:", cacheFile);
-    if (cacheData.translatedMarkdown) {
-      try {
-        const mdFile = PathUtils.join(cacheDir, "full_zh.md");
-        await IOUtils.writeUTF8(mdFile, cacheData.translatedMarkdown);
-      } catch (e) {
-        ztoolkit.log("[MinerU] Failed to save full_zh.md:", e);
-      }
-    }
-  } catch (e) {
-    ztoolkit.log("[MinerU] Failed to save translation cache:", e);
-  }
-}
-
-/** Read AI config from prefs (Zotero 9 — Services.prefs). */
-export function readAIConfig(): any {
-  const prefsPrefix = "extensions.zotero.mineruviewer";
-  const getPref = (key: string, defaultValue: any) => {
-    try {
-      const branch = Services.prefs.getBranch(`${prefsPrefix}.`);
-      const type = branch.getPrefType(key);
-      if (type === 0) return defaultValue;
-      if (type === 32) return branch.getStringPref(key);
-      if (type === 64) return branch.getIntPref(key);
-      if (type === 128) return branch.getBoolPref(key);
-      return branch.getStringPref(key);
-    } catch {
-      return defaultValue;
-    }
-  };
-  return {
-    baseUrl: String(getPref("aiBaseUrl", "https://api.openai.com/v1")),
-    apiKey: String(getPref("aiApiKey", "")),
-    modelId: String(getPref("aiModelId", "gpt-4o")),
-    maxTokens: parseInt(String(getPref("aiMaxTokens", 16384))) || 16384,
-    contextTokens:
-      parseInt(String(getPref("aiContextTokens", 128000))) || 128000,
-    translationPrompt: String(getPref("aiTranslationPrompt", "")),
-    retryCount: parseInt(String(getPref("aiRetryCount", 3))) || 3,
-    temperature: parseFloat(String(getPref("aiTemperature", 0.3))) || 0.3,
-  };
 }
 
 /* ---------------- ReaderSession ---------------- */
@@ -181,7 +121,7 @@ function attachPanelBridge(session: ReaderSession): void {
     }
 
     if (msg.type === "saveTranslationCache" && session.cacheDir) {
-      await saveTranslationCache(session.cacheDir, msg.data);
+      await savePaperTranslationCache(session.cacheDir, msg.data);
       // update in-memory entry so re-opens see the new cache
       session.entry.translationCache = msg.data;
       iframe.contentWindow?.postMessage(
@@ -189,17 +129,9 @@ function attachPanelBridge(session: ReaderSession): void {
         "*",
       );
     } else if (msg.type === "clearTranslationCache" && session.cacheDir) {
-      try {
-        const cacheFile = PathUtils.join(
-          session.cacheDir,
-          "translation_cache.json",
-        );
-        if (await IOUtils.exists(cacheFile)) await IOUtils.remove(cacheFile);
-        session.entry.translationCache = null;
-        ztoolkit.log("[MinerU] translation cache cleared for", session.itemID);
-      } catch (e) {
-        ztoolkit.log("[MinerU] clearTranslationCache failed", e);
-      }
+      await clearPaperTranslationCache(session.cacheDir);
+      session.entry.translationCache = null;
+      ztoolkit.log("[MinerU] translation cache cleared for", session.itemID);
     } else if (msg.type === "loadTranslationCache") {
       iframe.contentWindow?.postMessage(
         {
@@ -328,6 +260,8 @@ function injectPaperDataIntoIframe(session: ReaderSession): void {
   const buildData = () => {
     const pd = session.entry.paperData;
     pd.itemID = session.itemID;
+    // Refresh AI snapshot on each inject so prompt/rules/prefs stay current.
+    session.entry.aiConfig = getPanelAIConfig();
     pd.aiConfig = session.entry.aiConfig;
     pd.translationCache = session.entry.translationCache;
     // Also stamp the current PDF reader theme so the panel can theme itself
@@ -423,7 +357,7 @@ export async function preparePaperEntry(
   const cacheDir = getCacheDirFromDataDir(paperData.dataDir);
   let translationCache: any | null = null;
   if (cacheDir) {
-    translationCache = await loadTranslationCache(cacheDir);
+    translationCache = await loadPaperTranslationCache(cacheDir);
     if (translationCache) {
       ztoolkit.log(
         "[MinerU] Found translation cache:",
@@ -435,10 +369,11 @@ export async function preparePaperEntry(
   // Stamp attachment id so the panel can scope postMessage to this session.
   paperData.itemID = itemID;
 
+  // Always snapshot live prefs + builtin rules (single source: ai-settings).
   const entry: PaperEntry = {
     paperData,
     cacheDir,
-    aiConfig: readAIConfig(),
+    aiConfig: getPanelAIConfig(),
     translationCache,
   };
   setPaperEntry(itemID, entry);

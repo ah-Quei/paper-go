@@ -103,11 +103,12 @@ Zotero item (PDF attachment)
 │       ├── code-lang.ts
 │       ├── build-data.ts        # MinerU JSON → PAPER_DATA
 │       ├── paper-store.ts       # in-memory paper entries + panel activation
-│       ├── reader-window.ts     # native reader session, cache I/O, bridge
+│       ├── reader-window.ts     # native reader session + panel bridge
 │       ├── reader-panel.ts      # ItemPane section registration
 │       ├── reader-overlay.ts    # PDF bbox overlays
 │       ├── reader-theme.ts      # sync reader theme into panel
-│       └── ai-settings.ts       # AI prefs for translation / refine
+│       ├── paper-translation-cache.ts  # per-paper translation_cache.json I/O
+│       └── ai-settings.ts       # AI prefs + shared translation rules/prompts
 ├── typings/
 ├── zotero-plugin.config.ts
 └── package.json

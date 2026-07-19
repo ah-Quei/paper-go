@@ -1,22 +1,30 @@
 /**
- * AI Translation Settings Module
- * Manages configuration for AI-powered translation
+ * AI settings: prefs-backed config for translation (panel) and code refine.
+ *
+ * Single source of truth for:
+ *  - API / model prefs
+ *  - user translation prompt default
+ *  - built-in block-structure system rules (META comments, skip, etc.)
+ *
+ * The sidenav panel receives this object via PAPER_DATA.aiConfig — do not
+ * duplicate long prompts inside reader-panel.js.
  */
 
 import { getPref, setPref } from "../utils/prefs";
 
 export interface AITranslationConfig {
-  // API Configuration
   baseUrl: string;
   apiKey: string;
   modelId: string;
   maxTokens: number;
   contextTokens: number;
-
-  // Translation Prompt (user configurable)
+  /** User-editable translation style prompt. */
   translationPrompt: string;
-
-  // Advanced Configuration
+  /**
+   * Built-in block protocol (not stored in prefs). Always injected so the
+   * panel cannot drift from chrome.
+   */
+  builtinSystemRules: string;
   retryCount: number;
   temperature: number;
 }
@@ -42,10 +50,9 @@ const DEFAULT_TRANSLATION_PROMPT = `你是一位资深的学术论文翻译专�
 
 ## 数学公式
 
-- LaTeX公式保持原样，不翻译
-- 行内公式：$...$
-- 块级公式：$$...$$
-- 数学符号保持原样：∑、∏、∫、∈、∀、∃等
+- LaTeX公式保持原样，绝对不修改任何公式内容
+- 行内公式：$...$，块级公式：$$...$$
+- 数学符号保持原样，下标必须保留花括号：$q_{0}$，上标：$x^{2}$
 
 ## 代码
 
@@ -75,7 +82,10 @@ const DEFAULT_TRANSLATION_PROMPT = `你是一位资深的学术论文翻译专�
   译文：[2] X. Wang and L. Zhao, "APICAD：通过代码和文档的规范增强API误用检测," in ICSE 2023...
 - 如果标题是纯缩写或专有名词（如"Bugram"），可以保持原样或加简短中文注释`;
 
-// 内置的块结构保持规则
+/**
+ * Block-structure protocol for the translation model.
+ * Single source — injected into the panel as aiConfig.builtinSystemRules.
+ */
 export const BUILTIN_SYSTEM_RULES = `
 ## 块结构保持规则（核心要求）
 
@@ -90,25 +100,18 @@ export const BUILTIN_SYSTEM_RULES = `
 - type="skip": 跳过翻译的块（如表格体、代码体），保持原样返回
 
 ### 块内 HTML 注释（极重要）
-输入中可能出现 <!-- META: ... --> 注释（例如「这是标题」）。
-这些是**只给你看的内部提示**，说明该块角色。
+输入中可能出现如下注释，例如：
+  <!-- META: 这是标题。仅供模型理解，禁止写入译文 -->
+这些 <!-- ... --> 是**只给你看的内部提示**，用来说明该块角色（标题/参考文献/图注等）。
 - 必须阅读并遵守提示含义
-- **绝对禁止**把注释本身或提示文字写进译文
-- 返回的 <block> 内不要包含任何 <!-- --> 注释
+- **绝对禁止**把注释本身、META、或「这是标题」等提示文字写进译文
+- 译文里只保留对正文/标题/caption 的翻译结果
 
 ### 不完整句子处理
-
-当遇到不完整的句子时（如被图片分割的段落）：
-
-1. **识别特征**：
-   - 以小写字母开头
-   - 以介词、连词开头
-   - 句子结构不完整
-
-2. **处理策略**：
-   - 将完整句子放在上一个块，当前块放补全后的翻译
-   - 或当前块放不完整翻译，末尾加"..."
-   - 绝对不能返回空内容！
+当遇到被图片分割的不完整句子时：
+1. 识别：小写开头、介词/连词开头、句子不完整
+2. 将完整句子放在上一个块，当前块放补全后的翻译；或当前块不完整译文末尾加"..."
+3. 绝对不能返回空内容！
 
 ### 返回格式
 必须严格按照以下格式返回，每个块都要有：
@@ -121,30 +124,83 @@ export const BUILTIN_SYSTEM_RULES = `
 [图片: xxx.png]
 </block>
 
-<block id="2">
-翻译内容...
-</block>
+返回的 <block> 内**不要**包含任何 <!-- --> 注释。
 
 ### 绝对禁止
-- 返回空内容！
-- 跳过某个块！
-- 合并多个块！
-- 改变块的顺序！
-- 对skip="true"的块进行翻译！
+- 返回空内容！跳过某个块！合并多个块！改变块的顺序！对 skip="true" 的块进行翻译！
 - 把 <!-- ... --> 提示符号或提示文案复制进译文！
+`.trim();
+
+/** Fixed user-prompt framing (META reminder). Block payload is filled by the panel. */
+export const TRANSLATION_USER_PROMPT_FRAME = `请翻译以下学术论文内容。
+
+## 论文信息
+标题：{{TITLE}}
+
+## 关于块内注释
+若块中出现 <!-- META: ... -->，那是给你的角色提示（如「这是标题」），不是正文。
+翻译时忽略注释文字本身，且输出中不得出现 <!-- --> 或 META 提示内容。
+
+## 待翻译内容（共 {{COUNT}} 个块）
+{{BLOCKS}}
+
+请严格按照 <block id="N">...</block> 格式返回，必须包含全部 {{COUNT}} 个块。
+跳过翻译的块（skip="true"）保持原样返回。
+每个 <block> 内只写译文正文，不要写任何 HTML 注释。
 `;
 
+export function getDefaultTranslationPrompt(): string {
+  return DEFAULT_TRANSLATION_PROMPT;
+}
+
+export function getBuiltinSystemRules(): string {
+  return BUILTIN_SYSTEM_RULES;
+}
+
+/** System message = builtin block rules + user style prompt. */
+export function buildTranslationSystemPrompt(
+  translationPrompt?: string,
+): string {
+  const userPart = (translationPrompt || DEFAULT_TRANSLATION_PROMPT).trim();
+  return `${BUILTIN_SYSTEM_RULES}\n\n${userPart}`;
+}
+
+/** Fill the shared user-prompt frame (title + formatted blocks from the panel). */
+export function buildTranslationUserPrompt(opts: {
+  title: string;
+  blockCount: number;
+  formattedBlocks: string;
+}): string {
+  return TRANSLATION_USER_PROMPT_FRAME.replace(
+    /\{\{TITLE\}\}/g,
+    opts.title || "未知",
+  )
+    .replace(/\{\{COUNT\}\}/g, String(opts.blockCount))
+    .replace(/\{\{BLOCKS\}\}/g, opts.formattedBlocks);
+}
+
 export function getAIConfig(): AITranslationConfig {
+  const rawPrompt = getPref("aiTranslationPrompt");
   return {
-    baseUrl: getPref("aiBaseUrl") || "https://api.openai.com/v1",
-    apiKey: getPref("aiApiKey") || "",
-    modelId: getPref("aiModelId") || "gpt-4o",
-    maxTokens: getPref("aiMaxTokens") || 16384,
-    contextTokens: getPref("aiContextTokens") || 128000,
-    translationPrompt:
-      getPref("aiTranslationPrompt") || DEFAULT_TRANSLATION_PROMPT,
-    retryCount: getPref("aiRetryCount") || 3,
-    temperature: getPref("aiTemperature") || 0.3,
+    baseUrl: String(getPref("aiBaseUrl") || "https://api.openai.com/v1"),
+    apiKey: String(getPref("aiApiKey") || ""),
+    modelId: String(getPref("aiModelId") || "gpt-4o"),
+    maxTokens: Number(getPref("aiMaxTokens") || 16384) || 16384,
+    contextTokens: Number(getPref("aiContextTokens") || 128000) || 128000,
+    translationPrompt: String(rawPrompt || DEFAULT_TRANSLATION_PROMPT),
+    builtinSystemRules: BUILTIN_SYSTEM_RULES,
+    retryCount: Number(getPref("aiRetryCount") || 3) || 3,
+    temperature: Number(getPref("aiTemperature") || 0.3) || 0.3,
+  };
+}
+
+/** Snapshot for the panel iframe (includes rules + user-prompt frame). */
+export function getPanelAIConfig(): AITranslationConfig & {
+  userPromptFrame: string;
+} {
+  return {
+    ...getAIConfig(),
+    userPromptFrame: TRANSLATION_USER_PROMPT_FRAME,
   };
 }
 
@@ -161,8 +217,4 @@ export function saveAIConfig(config: Partial<AITranslationConfig>): void {
     setPref("aiRetryCount", config.retryCount);
   if (config.temperature !== undefined)
     setPref("aiTemperature", config.temperature);
-}
-
-export function getDefaultTranslationPrompt(): string {
-  return DEFAULT_TRANSLATION_PROMPT;
 }
