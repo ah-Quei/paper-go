@@ -48,7 +48,9 @@ export function registerItemMenu(_win: Window): void {
         {
           menuType: "menuitem",
           l10nID: `${ref}-menuitem-mineru-view`,
-          icon: `chrome://${ref}/content/icons/icon@0.5x.png`,
+          // MenuManager recommends SVG + context-fill for 16–20px monoline icons.
+          // (On macOS, item-menu icons are often hidden by Zotero CSS by design.)
+          icon: `chrome://${ref}/content/icons/icon-sidenav.svg`,
           // onShown fires after the menu element is in the DOM; set the label
           // directly as a fallback in case Fluent hasn't translated it.
           onShown: (_event, context) => {

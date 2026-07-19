@@ -42,7 +42,10 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 /* Set HTML content safely: sanitize with DOMPurify, then attach via DOMParser
    (avoids assigning innerHTML directly). */
 function setHTML(el, html) {
-  const clean = window.DOMPurify.sanitize(html);
+  const clean = window.DOMPurify.sanitize(html, {
+    ADD_ATTR: ["src", "loading", "alt", "class"],
+    ALLOW_UNKNOWN_PROTOCOLS: true,
+  });
   const doc = new DOMParser().parseFromString(clean, "text/html");
   el.replaceChildren();
   el.append(...doc.body.childNodes);
@@ -145,20 +148,20 @@ async function checkAndLoadCachedTranslation() {
     if (cached && cached.blocks && cached.blocks.length > 0) {
       console.log("[MinerU] Found cached translation on init, loading...");
 
-      // Build mapping for replaceBlockContent
       window._filteredBlocksMap = new Map();
       window._filteredBlocksInfo = new Map();
       for (let i = 0; i < filteredBlocks.length; i++) {
-        window._filteredBlocksMap.set(i, filteredBlocks[i].originalId);
+        window._filteredBlocksMap.set(i, Number(filteredBlocks[i].originalId));
         window._filteredBlocksInfo.set(i, filteredBlocks[i]);
       }
 
-      // Store cached blocks in state
-      translationState.translatedBlocks = cached.blocks;
+      translationState.translatedBlocks = normalizeCachedTranslations(
+        cached.blocks,
+        filteredBlocks,
+      );
       translationState.translatedMarkdown = cached.translatedMarkdown;
-      translationState.showOriginal = true; // Start showing original
+      translationState.showOriginal = true;
 
-      // Show toggle button so user can switch to translation
       showToggleButton();
       showToast("已找到翻译缓存，点击切换按钮查看译文", "info");
     }
@@ -186,7 +189,10 @@ function buildLegend() {
 function buildMergeIndex() {
   state.mergeByBlock = new Map();
   const pairs = state.data.mergePairs || [];
-  for (const [a, b] of pairs) {
+  for (const pair of pairs) {
+    const a = Number(pair[0]);
+    const b = Number(pair[1]);
+    if (Number.isNaN(a) || Number.isNaN(b) || a === b) continue;
     if (!state.mergeByBlock.has(a)) state.mergeByBlock.set(a, []);
     if (!state.mergeByBlock.has(b)) state.mergeByBlock.set(b, []);
     state.mergeByBlock.get(a).push(b);
@@ -194,8 +200,114 @@ function buildMergeIndex() {
   }
 }
 
-/* ---------- content panel: preview mode ---------- */
-function renderContentPreview() {
+/* ---------- content panel: unified rendering ---------- */
+// English and Chinese share the SAME render path. Translation only swaps text
+// inside the original HTML structure (tags / images / tables stay intact).
+
+const MEDIA_TYPES = new Set(["image", "chart", "table", "code"]);
+
+function stripHtmlToText(html) {
+  try {
+    const doc = new DOMParser().parseFromString(html || "", "text/html");
+    return (doc.body.textContent || "").trim();
+  } catch {
+    return String(html || "")
+      .replace(/<[^>]+>/g, "")
+      .trim();
+  }
+}
+
+function normalizeTranslatedText(text) {
+  if (text == null) return "";
+  let t = String(text).trim();
+  t = t.replace(/^```(?:\w+)?\s*/g, "").replace(/\s*```$/g, "");
+  if (/<[a-zA-Z][^>]*>/.test(t)) t = stripHtmlToText(t);
+  t = t.replace(/^#{1,6}\s+/gm, "");
+  t = t.replace(/\*\*(.+?)\*\*/g, "$1");
+  t = t.replace(/__(.+?)__/g, "$1");
+  return t.trim();
+}
+
+function applyTranslationToHtml(originalHtml, translatedBlock, paperBlock) {
+  if (!translatedBlock || translatedBlock.skipTranslation) return originalHtml;
+  if (translatedBlock.hasTranslation === false) return originalHtml;
+  const text = normalizeTranslatedText(translatedBlock.translatedText);
+  if (!text) return originalHtml;
+
+  const tempDoc = new DOMParser().parseFromString(
+    originalHtml || "",
+    "text/html",
+  );
+  const rootEl = tempDoc.body.firstElementChild;
+  if (!rootEl) return `<p></p>`;
+
+  const paperType = paperBlock?.type || "";
+  const isMedia =
+    MEDIA_TYPES.has(paperType) ||
+    translatedBlock.type === "caption" ||
+    rootEl.tagName === "FIGURE";
+
+  if (isMedia) {
+    // Never textContent the root — that deletes <img>/tables/code.
+    const figcaption = rootEl.querySelector("figcaption");
+    if (figcaption) figcaption.textContent = text;
+    return rootEl.outerHTML;
+  }
+
+  // Keep original wrapper tag (h1/p/...) so EN/ZH styles match.
+  rootEl.textContent = text;
+  return rootEl.outerHTML;
+}
+
+function findTranslatedBlock(originalId) {
+  const list = translationState.translatedBlocks;
+  if (!list || !list.length) return null;
+  const idNum = Number(originalId);
+  return list.find((tb) => Number(tb.originalId) === idNum) || null;
+}
+
+function normalizeCachedTranslations(cachedBlocks, filteredBlocks) {
+  const byFilteredId = new Map(
+    (filteredBlocks || []).map((b) => [Number(b.id), b]),
+  );
+  const byOriginalId = new Map(
+    (filteredBlocks || []).map((b) => [Number(b.originalId), b]),
+  );
+  return (cachedBlocks || []).map((b, index) => {
+    const blockId = Number(b.blockId !== undefined ? b.blockId : index);
+    const current =
+      byFilteredId.get(blockId) ||
+      byOriginalId.get(Number(b.originalId)) ||
+      null;
+    const originalId = current
+      ? Number(current.originalId)
+      : Number(b.originalId !== undefined ? b.originalId : blockId);
+    const type = current?.type || b.type || "text";
+    let translatedText =
+      b.translatedText ||
+      (b.translatedHtml ? stripHtmlToText(b.translatedHtml) : "") ||
+      "";
+    translatedText = normalizeTranslatedText(translatedText);
+    const skipTranslation = !!(b.skipTranslation || current?.skipTranslation);
+    const sourceContent = current?.content || "";
+    const hasTranslation =
+      skipTranslation ||
+      (b.hasTranslation !== false &&
+        !!translatedText &&
+        translatedText !== sourceContent);
+    return {
+      blockId,
+      originalId,
+      type,
+      paperType: current?.paperType || b.paperType || type,
+      translatedText,
+      skipTranslation,
+      hasTranslation,
+    };
+  });
+}
+
+function renderBlocks(useTranslation = false) {
   const body = $("#contentBody");
   body.className = "content-body";
   body.replaceChildren();
@@ -204,31 +316,41 @@ function renderContentPreview() {
   state.blocksByPage.clear();
 
   for (const b of state.data.blocks) {
-    // Skip empty text blocks in the content panel (these are lines_deleted
-    // continuation fragments — their text was merged into the owner block).
-    // They have no visible content here, but their PDF highlight box is still
-    // built (in positionOverlays) so merge partners can be tinted on the PDF.
-    const isEmpty = b.type === "text" && !b.html.replace(/<[^>]+>/g, "").trim();
+    let htmlContent = b.html;
+    if (useTranslation) {
+      const tb = findTranslatedBlock(b.id);
+      if (tb) htmlContent = applyTranslationToHtml(b.html, tb, b);
+    }
+
+    const textOnly = (htmlContent || "").replace(/<[^>]+>/g, "").trim();
+    const isEmpty = b.type === "text" && !textOnly && !MEDIA_TYPES.has(b.type);
     let div = null;
     if (!isEmpty) {
       div = document.createElement("div");
       div.className = `block block-${b.type}`;
-      div.dataset.id = b.id;
-      div.dataset.page = b.page;
+      div.dataset.id = String(b.id);
+      div.dataset.page = String(b.page);
       div.dataset.type = b.type;
-      div.dataset.blockId = b.id; // For streaming translation
-      setHTML(div, b.html);
+      div.dataset.blockId = String(b.id);
+      setHTML(div, htmlContent);
       body.append(div);
     }
     const rec = { block: b, el: div, box: null };
     state.blocks.push(rec);
-    state.byId.set(b.id, rec);
+    state.byId.set(Number(b.id), rec);
     if (!state.blocksByPage.has(b.page)) state.blocksByPage.set(b.page, []);
     state.blocksByPage.get(b.page).push(rec);
   }
   renderMath(body);
   bindBlockEvents();
   void resolveImages(body);
+
+  if (state.pinnedId !== null) setActiveClasses(state.pinnedId);
+  else if (state.activeId !== null) setActiveClasses(state.activeId);
+}
+
+function renderContentPreview() {
+  renderBlocks(!translationState.showOriginal);
 }
 
 /* ---------- image loading ----------
@@ -238,53 +360,65 @@ function renderContentPreview() {
    browser mode (no IOUtils), fall back to URL-based src. */
 const _imgBlobCache = new Map();
 
+function guessImageMime(path) {
+  const p = (path || "").toLowerCase();
+  if (p.endsWith(".png")) return "image/png";
+  if (p.endsWith(".gif")) return "image/gif";
+  if (p.endsWith(".webp")) return "image/webp";
+  if (p.endsWith(".svg")) return "image/svg+xml";
+  return "image/jpeg";
+}
+
 async function resolveImages(container) {
   const imgs = container.querySelectorAll("img");
+  if (!imgs.length) return;
+  const dataDir = state.data?.dataDir || "";
+  const base = (
+    dataDir.includes("://") ? dataDir : "file://" + dataDir
+  ).replace(/\/$/, "");
+
   for (const img of imgs) {
-    const rawSrc = img.getAttribute("src") || "";
+    const rawSrc = (img.getAttribute("src") || "").trim();
     if (!rawSrc || rawSrc.startsWith("blob:") || rawSrc.startsWith("data:"))
       continue;
 
-    // Resolve to a full file:// path.
     let fileUri;
     if (rawSrc.startsWith("file:")) {
       fileUri = rawSrc;
-    } else if (rawSrc.startsWith("images/")) {
-      // Markdown mode: relative images/ path → prepend dataDir
-      const base = state.data.dataDir.includes("://")
-        ? state.data.dataDir
-        : "file://" + state.data.dataDir;
-      fileUri = base + "/" + rawSrc;
-    } else if (rawSrc.includes("/images/")) {
-      // Preview mode: dataDir/images/xxx.jpg (dataDir is already file:// URI)
-      const base = state.data.dataDir.includes("://")
-        ? state.data.dataDir
-        : "file://" + state.data.dataDir;
-      // rawSrc already starts with dataDir name; replace it with the base
-      fileUri = base + "/" + rawSrc.split("/").slice(1).join("/");
     } else {
-      continue;
+      const norm = rawSrc.replace(/\\/g, "/");
+      const imagesIdx = norm.indexOf("images/");
+      if (imagesIdx >= 0) fileUri = base + "/" + norm.slice(imagesIdx);
+      else if (norm.startsWith("images/")) fileUri = base + "/" + norm;
+      else fileUri = base + "/" + norm.replace(/^\.\//, "");
     }
 
-    // Cache blob URLs to avoid re-reading the same file.
     if (_imgBlobCache.has(fileUri)) {
       img.src = _imgBlobCache.get(fileUri);
       continue;
     }
 
     if (typeof IOUtils !== "undefined") {
+      const rawPath = fileUri.replace(/^file:\/\//, "");
+      const candidates = [rawPath];
       try {
-        const filePath = fileUri.replace(/^file:\/\//, "");
-        const bytes = await IOUtils.read(filePath);
-        const blob = new Blob([bytes], { type: "image/jpeg" });
-        const url = URL.createObjectURL(blob);
-        _imgBlobCache.set(fileUri, url);
-        img.src = url;
-      } catch (e) {
-        console.warn("Failed to load image:", fileUri, e);
+        const decoded = decodeURIComponent(rawPath);
+        if (decoded !== rawPath) candidates.push(decoded);
+      } catch {}
+      let loaded = false;
+      for (const filePath of candidates) {
+        try {
+          const bytes = await IOUtils.read(filePath);
+          const blob = new Blob([bytes], { type: guessImageMime(filePath) });
+          const url = URL.createObjectURL(blob);
+          _imgBlobCache.set(fileUri, url);
+          img.src = url;
+          loaded = true;
+          break;
+        } catch {}
       }
+      if (!loaded) console.warn("[MinerU] Failed to load image:", fileUri);
     } else {
-      // Standalone browser mode: use the URL directly.
       img.src = fileUri;
     }
   }
@@ -445,19 +579,21 @@ function positionOverlays(i) {
   }
   // re-apply active/pinned/partner state: positionOverlays rebuilds the boxes
   // (e.g. on zoom or lazy render), so the freshly created boxes start without classes.
-  const activePartners = new Set(
-    (state.mergeByBlock.get(state.activeId) || []).concat(
-      state.mergeByBlock.get(state.pinnedId) || [],
-    ),
-  );
+  // Exclusive highlight: only activeId (and its merge partners) is highlighted.
+  // Do NOT also paint pinnedId when it differs — that caused two simultaneous
+  // highlights when hovering a different box after pinning.
+  const activePartners = new Set(state.mergeByBlock.get(state.activeId) || []);
   for (const rec of recs) {
     if (!rec.box) continue;
     const bid = rec.block.id;
-    if (bid === state.activeId || bid === state.pinnedId) {
+    if (bid === state.activeId) {
       rec.box.classList.add("active");
-      if (bid === state.pinnedId) rec.box.classList.add("pinned");
+      if (bid === state.pinnedId) {
+        rec.box.classList.add("pinned");
+      }
+    } else if (activePartners.has(bid)) {
+      rec.box.classList.add("merge-partner");
     }
-    if (activePartners.has(bid)) rec.box.classList.add("merge-partner");
   }
 }
 
@@ -623,19 +759,27 @@ function setActiveClasses(id) {
   document
     .querySelectorAll(".hl-box")
     .forEach((b) => b.classList.remove("active", "pinned", "merge-partner"));
-  const rec = state.byId.get(id);
-  if (!rec) return;
-  rec.el?.classList.add("active");
-  if (rec.box) rec.box.classList.add("active");
-  if (id === state.pinnedId) {
-    rec.el?.classList.add("pinned");
-    if (rec.box) rec.box.classList.add("pinned");
+  if (id === null || id === undefined) return;
+  const idNum = Number(id);
+  // Prefer a visible content element for the markdown side (merge fragments).
+  const contentRec = resolveContentRecord(idNum);
+  const pdfRec = state.byId.get(idNum) || contentRec;
+  if (!pdfRec && !contentRec) return;
+
+  if (contentRec?.el) {
+    contentRec.el.classList.add(
+      idNum === Number(state.pinnedId) ? "pinned" : "active",
+    );
+  }
+  if (pdfRec?.box) {
+    pdfRec.box.classList.add("active");
+    if (idNum === Number(state.pinnedId)) pdfRec.box.classList.add("pinned");
   }
   // highlight merge partners with a shared background tint
-  for (const pid of state.mergeByBlock.get(id) || []) {
-    const pr = state.byId.get(pid);
-    if (pr && pr.box) pr.box.classList.add("merge-partner");
-    if (pr) pr.el?.classList.add("merge-partner");
+  for (const pid of state.mergeByBlock.get(idNum) || []) {
+    const pr = state.byId.get(Number(pid));
+    if (pr?.box) pr.box.classList.add("merge-partner");
+    if (pr?.el && pr !== contentRec) pr.el.classList.add("merge-partner");
   }
 }
 
@@ -664,58 +808,131 @@ async function fromContent(id) {
   setPageIndicator(rec.block.page);
 }
 
-/* Instantly scroll the PDF panel so the active box and all its merge partners
-   are visible. If they already fit in the viewport, don't move. */
+/* Scroll the PDF panel for N boxes → 1 markdown block.
+
+   Algorithm:
+     boxes = owner + merge partners
+     union = [min(top), max(bottom)]
+     if union fits          → center union mid
+     if union too tall      → center primary box mid (don't slam to top)
+     if primary also too tall → soft-pin primary top (~12% viewH pad)
+     if union pathologically sparse (>3×viewH) → primary only
+*/
 function scrollToSeeAll(id, partnerIds) {
   const panel = $("#pdfPanel");
-  const pr = panel.getBoundingClientRect();
+  if (!panel) return;
   const rec = state.byId.get(id);
   if (!rec || !rec.box) return;
-  let top = Infinity,
-    bottom = -Infinity;
-  for (const r of [
-    rec.box,
-    ...partnerIds.map((pid) => state.byId.get(pid)?.box).filter(Boolean),
-  ]) {
-    const br = r.getBoundingClientRect();
-    top = Math.min(top, br.top);
-    bottom = Math.max(bottom, br.bottom);
+
+  const SPARSE_RATIO = 3.0;
+  const FIT_SLACK = 24;
+
+  const step = () => {
+    const pr = panel.getBoundingClientRect();
+    const panelH = pr.height;
+    if (panelH <= 0) return 0;
+
+    let top = Infinity;
+    let bottom = -Infinity;
+    let primaryTop = NaN;
+    let primaryBottom = NaN;
+
+    const candidates = [
+      rec.box,
+      ...partnerIds.map((pid) => state.byId.get(pid)?.box).filter(Boolean),
+    ];
+    for (const box of candidates) {
+      const br = box.getBoundingClientRect();
+      if (!(br.height > 0 || br.width > 0)) continue;
+      top = Math.min(top, br.top);
+      bottom = Math.max(bottom, br.bottom);
+      if (box === rec.box) {
+        primaryTop = br.top;
+        primaryBottom = br.bottom;
+      }
+    }
+    if (!isFinite(top) || !isFinite(bottom) || bottom <= top) return 0;
+    if (!isFinite(primaryTop)) {
+      primaryTop = top;
+      primaryBottom = bottom;
+    }
+
+    const unionH = bottom - top;
+    const primaryH = primaryBottom - primaryTop;
+    let useTop;
+    let useBottom;
+    let mode; // 'center' | 'start'
+
+    if (unionH > panelH * SPARSE_RATIO) {
+      useTop = primaryTop;
+      useBottom = primaryBottom;
+      mode = primaryH <= panelH - FIT_SLACK ? "center" : "start";
+    } else if (unionH <= panelH - FIT_SLACK) {
+      useTop = top;
+      useBottom = bottom;
+      mode = "center";
+    } else if (primaryH <= panelH - FIT_SLACK) {
+      // Union too tall → center primary instead of pinning the whole union to top.
+      useTop = primaryTop;
+      useBottom = primaryBottom;
+      mode = "center";
+    } else {
+      useTop = primaryTop;
+      useBottom = primaryBottom;
+      mode = "start";
+    }
+
+    const softPad = Math.max(16, Math.round(panelH * 0.12));
+    let delta;
+    if (mode === "center") {
+      const mid = (useTop + useBottom) / 2;
+      const targetMid = pr.top + panelH / 2;
+      delta = mid - targetMid;
+    } else {
+      delta = useTop - (pr.top + softPad);
+    }
+    if (Math.abs(delta) < 1.5) return 0;
+    panel.scrollTop += delta;
+    return Math.abs(delta);
+  };
+
+  // Single application — multi-pass causes a visible double-jump.
+  step();
+}
+
+/** Resolve a block id to a content record that has a visible element.
+ *  Empty merge-fragment blocks fall back to a merge partner. */
+function resolveContentRecord(id) {
+  const idNum = Number(id);
+  const rec = state.byId.get(idNum);
+  if (rec?.el) return rec;
+  const partners = state.mergeByBlock.get(idNum) || [];
+  for (const pid of partners) {
+    const pr = state.byId.get(Number(pid));
+    if (pr?.el) return pr;
   }
-  if (top >= pr.top + 8 && bottom <= pr.bottom - 8) return;
-  const unionH = bottom - top;
-  const panelH = pr.height;
-  let delta;
-  if (unionH <= panelH) {
-    const mid = (top + bottom) / 2;
-    const targetMid = pr.top + panelH / 2;
-    delta = mid - targetMid;
-  } else {
-    delta = top - (pr.top + 8);
-  }
-  panel.scrollTop += delta;
+  return rec || null;
 }
 
 /* Jump (on click) from a PDF box: scroll the content panel to the matching
-   block (or its owner, for empty merge-fragment blocks). */
+   block (or its merge-partner owner, for empty fragment blocks that were
+   merged into another block in the content panel). */
 function fromPdf(id) {
-  state.activeId = id;
-  setActiveClasses(id);
-  const rec = state.byId.get(id);
-  if (rec && rec.el) {
+  const idNum = Number(id);
+  state.activeId = idNum;
+  setActiveClasses(idNum);
+  const rec = resolveContentRecord(idNum);
+  if (rec?.el) {
     scrollInstant(rec.el, "center");
-  } else if (rec) {
-    // fragment block with no content element: scroll to its owner instead
-    const owner = (state.mergeByBlock.get(id) || []).find(
-      (pid) => state.byId.get(pid)?.el,
-    );
-    if (owner !== undefined) {
-      scrollInstant(state.byId.get(owner).el, "center");
-    }
   }
-  setPageIndicator(rec ? rec.block.page : null);
+  const pageRec = state.byId.get(idNum) || rec;
+  setPageIndicator(pageRec ? pageRec.block.page : null);
 }
 
 function onLeave() {
+  // Bump hover token to invalidate any in-flight async setActiveClasses
+  // calls from hoverHighlight (prevents stale highlight after mouse leaves)
+  _hoverToken++;
   if (state.pinnedId !== null) {
     setActiveClasses(state.pinnedId);
     return;
@@ -751,6 +968,8 @@ async function hoverHighlight(id) {
   if (pages.size) {
     await Promise.all([...pages].map((p) => renderPageCanvas(p)));
   }
+  // Only re-apply classes if this hover is still the latest interaction.
+  // onLeave bumps _hoverToken, so a stale hoverHighlight won't re-highlight.
   if (token === _hoverToken) setActiveClasses(id);
 }
 
@@ -1026,13 +1245,13 @@ function extractTranslatableBlocks(contentList) {
     switch (blockType) {
       case "text":
       case "title": {
-        // Extract text content from HTML
         const text = extractTextFromHtml(html);
         if (text.trim()) {
           result.push({
             id: result.length,
-            originalId: b.id,
+            originalId: Number(b.id),
             type: "text",
+            paperType: blockType,
             content: text.trim(),
             context: blockType === "title" ? "这是标题" : undefined,
           });
@@ -1042,17 +1261,16 @@ function extractTranslatableBlocks(contentList) {
 
       case "header":
       case "page_footnote":
-        // Skip headers, footnotes (user requirement)
         break;
 
       case "ref_text": {
-        // Translate references - but only translate the paper title
         const text = extractTextFromHtml(html);
         if (text.trim()) {
           result.push({
             id: result.length,
-            originalId: b.id,
+            originalId: Number(b.id),
             type: "text",
+            paperType: blockType,
             content: text.trim(),
             context: "这是参考文献，只需翻译论文标题部分，其他保持原样",
           });
@@ -1062,22 +1280,22 @@ function extractTranslatableBlocks(contentList) {
 
       case "image":
       case "chart": {
-        // Only translate caption, keep image block as-is (don't create separate skip block)
         const captionText = extractCaptionFromHtml(html);
         if (captionText.trim()) {
           result.push({
             id: result.length,
-            originalId: b.id,
+            originalId: Number(b.id),
             type: "caption",
+            paperType: blockType,
             content: captionText.trim(),
             context: `这是${blockType === "image" ? "图片" : "图表"}的标题`,
           });
         } else {
-          // No caption - mark as skip so block count stays consistent
           result.push({
             id: result.length,
-            originalId: b.id,
+            originalId: Number(b.id),
             type: "image",
+            paperType: blockType,
             content: `[图片]`,
             skipTranslation: true,
           });
@@ -1086,23 +1304,23 @@ function extractTranslatableBlocks(contentList) {
       }
 
       case "table": {
-        // Only translate caption, keep table body as-is
         const captionText = extractCaptionFromHtml(html);
         if (captionText.trim()) {
           result.push({
             id: result.length,
-            originalId: b.id,
+            originalId: Number(b.id),
             type: "caption",
+            paperType: blockType,
             content: captionText.trim(),
             context: "这是表格的标题",
           });
         } else {
-          // No caption - mark as skip
           result.push({
             id: result.length,
-            originalId: b.id,
+            originalId: Number(b.id),
             type: "skip",
-            content: html,
+            paperType: blockType,
+            content: "[表格]",
             skipTranslation: true,
           });
         }
@@ -1110,41 +1328,42 @@ function extractTranslatableBlocks(contentList) {
       }
 
       case "code": {
-        // Only translate caption, keep code body as-is
         const captionText = extractCaptionFromHtml(html);
         if (captionText.trim()) {
           result.push({
             id: result.length,
-            originalId: b.id,
+            originalId: Number(b.id),
             type: "caption",
+            paperType: blockType,
             content: captionText.trim(),
             context: "这是代码块的标题",
           });
         } else {
-          // No caption - mark as skip
           result.push({
             id: result.length,
-            originalId: b.id,
+            originalId: Number(b.id),
             type: "skip",
-            content: html,
+            paperType: blockType,
+            content: "[代码]",
             skipTranslation: true,
           });
         }
         break;
       }
 
-      default:
-        // Unknown block type - try to extract text
+      default: {
         const text = extractTextFromHtml(html);
         if (text.trim()) {
           result.push({
             id: result.length,
-            originalId: b.id,
+            originalId: Number(b.id),
             type: "text",
+            paperType: blockType,
             content: text.trim(),
           });
         }
         break;
+      }
     }
   }
 
@@ -1153,16 +1372,14 @@ function extractTranslatableBlocks(contentList) {
 
 // Helper: Extract plain text from HTML string
 function extractTextFromHtml(html) {
-  const div = document.createElement("div");
-  div.innerHTML = html;
-  return div.textContent || div.innerText || "";
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  return doc.body.textContent || doc.body.innerText || "";
 }
 
 // Helper: Extract caption text from figure HTML
 function extractCaptionFromHtml(html) {
-  const div = document.createElement("div");
-  div.innerHTML = html;
-  const figcaption = div.querySelector("figcaption");
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const figcaption = doc.body.querySelector("figcaption");
   if (figcaption) {
     return figcaption.textContent || figcaption.innerText || "";
   }
@@ -1190,103 +1407,6 @@ function formatBlocksForAI(blocks) {
       return `<block id="${block.id}" type="${block.type}">${contextStr}\n${block.content}\n</block>`;
     })
     .join("\n\n");
-}
-
-// Parse translated blocks from AI response
-function parseTranslatedBlocks(response, _expectedCount) {
-  const result = new Map();
-  const regex = /<block id="(\d+)"[^>]*>([\s\S]*?)<\/block>/g;
-  let match;
-
-  while ((match = regex.exec(response)) !== null) {
-    const id = parseInt(match[1]);
-    const content = match[2].trim();
-    result.set(id, content);
-  }
-
-  return result;
-}
-
-// Validate translation result
-function validateTranslation(original, translated) {
-  const errors = [];
-
-  if (translated.size !== original.length) {
-    errors.push(
-      `块数量不匹配: 期望 ${original.length}, 实际 ${translated.size}`,
-    );
-  }
-
-  for (let i = 0; i < original.length; i++) {
-    const block = original[i];
-    const translation = translated.get(i);
-
-    if (block.skipTranslation) {
-      if (!translation || translation.trim() === "") {
-        errors.push(`跳过翻译的块 ${i} 内容丢失`);
-      }
-      continue;
-    }
-
-    if (!translation || translation.trim() === "") {
-      errors.push(`块 ${i} 翻译为空`);
-    }
-  }
-
-  return { valid: errors.length === 0, errors };
-}
-
-// Call AI API
-async function callAIAPI(systemPrompt, userPrompt, config) {
-  const url = `${config.baseUrl}/chat/completions`;
-
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${config.apiKey}`,
-    },
-    body: JSON.stringify({
-      model: config.modelId,
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
-      max_tokens: config.maxTokens,
-      temperature: config.temperature,
-    }),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(
-      `API调用失败: ${response.status} ${response.statusText}\n${errorText}`,
-    );
-  }
-
-  const data = await response.json();
-
-  if (!data.choices || !data.choices[0] || !data.choices[0].message) {
-    throw new Error("API返回格式错误");
-  }
-
-  return data.choices[0].message.content;
-}
-
-// Reconstruct content from translated blocks
-function reconstructContent(originalBlocks, translatedBlocks) {
-  const parts = [];
-
-  for (const block of originalBlocks) {
-    const translation = translatedBlocks.get(block.id);
-    if (translation) {
-      parts.push(translation);
-    } else {
-      parts.push(block.content);
-    }
-  }
-
-  return parts.join("\n\n");
 }
 
 // Build system prompt
@@ -1488,7 +1608,7 @@ async function handleTranslate() {
     window._filteredBlocksMap = new Map();
     window._filteredBlocksInfo = new Map();
     for (let i = 0; i < filteredBlocks.length; i++) {
-      window._filteredBlocksMap.set(i, filteredBlocks[i].originalId);
+      window._filteredBlocksMap.set(i, Number(filteredBlocks[i].originalId));
       window._filteredBlocksInfo.set(i, filteredBlocks[i]);
     }
     console.log(
@@ -1513,26 +1633,23 @@ async function handleTranslate() {
 
     // Translate with streaming
     let lastError = null;
+    const streamTranslations = new Map();
     for (let attempt = 1; attempt <= config.retryCount; attempt++) {
       try {
         updateTranslationUI(`翻译中 (尝试 ${attempt}/${config.retryCount})`, 0);
-
         console.log(
           `[MinerU] Starting streaming translation attempt ${attempt}...`,
         );
 
-        // Use streaming API
+        streamTranslations.clear();
+        _appliedBlockIds = new Set();
         await translateWithStreaming(
           systemPrompt,
           userPrompt,
           config,
           filteredBlocks,
           (blockId, translatedText, progress) => {
-            console.log(
-              `[MinerU] Block ${blockId} translated (${Math.round(progress)}%):`,
-              translatedText.substring(0, 50),
-            );
-            // Replace block content in real-time
+            streamTranslations.set(Number(blockId), translatedText);
             replaceBlockContent(blockId, translatedText);
             updateTranslationUI(`翻译中... ${Math.round(progress)}%`, progress);
           },
@@ -1540,34 +1657,30 @@ async function handleTranslate() {
 
         console.log("[MinerU] Streaming translation completed!");
 
-        // Save to cache after successful translation
-        // Build block-level cache data for persistence + block association
-        const cacheBlocks = [];
-        for (const block of filteredBlocks) {
-          let el = null;
-          if (window._filteredBlocksMap) {
-            const originalId = window._filteredBlocksMap.get(block.id);
-            if (originalId !== undefined) {
-              el = document.querySelector(`[data-block-id="${originalId}"]`);
-            }
-          }
-          if (!el) {
-            el = document.querySelector(`[data-block-id="${block.id}"]`);
-          }
-          if (!el) {
-            el = document.querySelector(`[data-id="${block.id}"]`);
-          }
-          cacheBlocks.push({
-            blockId: block.id,
-            originalId: block.originalId,
+        // Cache from stream map (not DOM) so KaTeX/blob pollution can't leak in.
+        const cacheBlocks = filteredBlocks.map((block) => {
+          const skip = !!block.skipTranslation;
+          const streamed = streamTranslations.get(Number(block.id));
+          const translatedText = skip
+            ? ""
+            : normalizeTranslatedText(streamed !== undefined ? streamed : "");
+          const hasTranslation =
+            skip || (!!translatedText && translatedText !== block.content);
+          return {
+            blockId: Number(block.id),
+            originalId: Number(block.originalId),
             type: block.type,
-            translatedHtml: el ? el.innerHTML : block.content,
-            translatedText: el ? el.textContent : block.content,
-            skipTranslation: block.skipTranslation || false,
-          });
-        }
+            paperType: block.paperType || block.type,
+            translatedText,
+            skipTranslation: skip,
+            hasTranslation,
+          };
+        });
 
-        const translatedMarkdown = reconstructTranslatedContent(filteredBlocks);
+        const translatedMarkdown = cacheBlocks
+          .map((b) => b.translatedText || "")
+          .filter(Boolean)
+          .join("\n\n");
         const cacheData = {
           modelId: config.modelId,
           promptHash: hashString(config.translationPrompt),
@@ -1584,22 +1697,16 @@ async function handleTranslate() {
         );
 
         translationState.translatedMarkdown = translatedMarkdown;
-        translationState.translatedBlocks = cacheBlocks;
+        translationState.translatedBlocks = normalizeCachedTranslations(
+          cacheBlocks,
+          filteredBlocks,
+        );
+        translationState.showOriginal = false;
 
-        // Final re-render of math and images for the entire content body
-        try {
-          if (window.renderMathInElement) {
-            renderMathInElement($("#contentBody"), {
-              delimiters: [
-                { left: "$$", right: "$$", display: true },
-                { left: "$", right: "$", display: false },
-              ],
-            });
-          }
-        } catch (e) {}
-        try {
-          void resolveImages($("#contentBody"));
-        } catch (e) {}
+        renderContentPreview();
+        reassociateBoxes();
+        if (state.pinnedId !== null) setActiveClasses(state.pinnedId);
+        else if (state.activeId !== null) setActiveClasses(state.activeId);
 
         showTranslationSuccess();
         return;
@@ -1837,25 +1944,18 @@ function parseAndApplyBlocks(
   }
 }
 
-// Replace block content in the viewer
-// Preserves original HTML structure (headings, images, tables, formulas)
+// Streaming partial update — same structure rules as renderBlocks().
 function replaceBlockContent(blockId, translatedText) {
-  // Find the DOM element via mapping
-  let blockEl = null;
   let originalId = blockId;
 
   if (window._filteredBlocksMap) {
-    originalId = window._filteredBlocksMap.get(blockId);
-    if (originalId !== undefined) {
-      blockEl = document.querySelector(`[data-block-id="${originalId}"]`);
-    }
+    const mapped = window._filteredBlocksMap.get(Number(blockId));
+    if (mapped !== undefined) originalId = mapped;
   }
-  if (!blockEl) {
-    blockEl = document.querySelector(`[data-block-id="${blockId}"]`);
-  }
-  if (!blockEl) {
-    blockEl = document.querySelector(`[data-id="${blockId}"]`);
-  }
+  originalId = Number(originalId);
+  const blockEl =
+    document.querySelector(`[data-block-id="${originalId}"]`) ||
+    document.querySelector(`[data-id="${originalId}"]`);
   if (!blockEl) {
     console.warn(
       `[MinerU] Could not find DOM element for block id: ${blockId}`,
@@ -1863,80 +1963,29 @@ function replaceBlockContent(blockId, translatedText) {
     return;
   }
 
-  // Get the filtered block info to know the type
-  const filteredBlock = window._filteredBlocksInfo?.get(blockId);
+  const filteredBlock = window._filteredBlocksInfo?.get(Number(blockId));
   const blockType = filteredBlock?.type || "text";
+  if (blockType === "image" || blockType === "skip") return;
 
-  // Get original block from state to preserve structure
   const origRec = state.byId.get(originalId);
-  const origHtml = origRec ? origRec.block.html : "";
-  const origType = origRec ? origRec.block.type : "text";
+  const paperBlock = origRec?.block || {
+    type: filteredBlock?.paperType || blockType,
+    html: "",
+  };
+  const origHtml = paperBlock.html || "";
+  const newHtml = applyTranslationToHtml(
+    origHtml,
+    {
+      type: blockType,
+      translatedText,
+      skipTranslation: false,
+      hasTranslation: true,
+    },
+    paperBlock,
+  );
 
-  if (blockType === "image" || blockType === "skip") {
-    // Don't touch image/table/code body blocks - keep original HTML
-    return;
-  }
+  setHTML(blockEl, newHtml);
 
-  // For text/title blocks: preserve the original HTML tag structure
-  // e.g. <h1>原文</h1> → <h1>译文</h1>, <p>原文</p> → <p>译文</p>
-  if (origType === "title" || origType === "text") {
-    // Determine the wrapper tag from original HTML
-    let wrapperTag = "p";
-    const tagMatch = origHtml.match(/^<(h[1-6]|p|p\s+class)/);
-    if (tagMatch) {
-      const fullTag = tagMatch[1];
-      if (fullTag.startsWith("h")) {
-        wrapperTag = fullTag;
-      } else if (
-        fullTag.startsWith("p") &&
-        origHtml.includes("class='page-header'")
-      ) {
-        // keep original class for headers
-      }
-    }
-
-    // Build new HTML preserving the original tag and class
-    let newHtml = origHtml;
-    // Replace the inner text content while keeping the tag structure
-    // Strategy: replace text content of the root element
-    const tempDiv = document.createElement("div");
-    tempDiv.innerHTML = origHtml;
-    const rootEl = tempDiv.firstElementChild;
-    if (rootEl) {
-      // Preserve sub/sup tags and math formulas ($...$) in the translated text
-      // The translated text may contain $...$ math and should be rendered
-      rootEl.innerHTML = translatedText;
-      newHtml = rootEl.outerHTML;
-    } else {
-      // Fallback: just wrap in original tag
-      newHtml = `<${wrapperTag}>${translatedText}</${wrapperTag}>`;
-    }
-
-    blockEl.classList.add("translating");
-    blockEl.classList.remove("original");
-    setHTML(blockEl, newHtml);
-  } else if (blockType === "caption") {
-    // For captions: replace only the figcaption text, keep the figure structure
-    const tempDiv = document.createElement("div");
-    tempDiv.innerHTML = origHtml;
-    const figcaption = tempDiv.querySelector("figcaption");
-    if (figcaption) {
-      figcaption.innerHTML = translatedText;
-      blockEl.classList.add("translating");
-      blockEl.classList.remove("original");
-      setHTML(blockEl, tempDiv.innerHTML);
-    } else {
-      // No figcaption found, just set text
-      blockEl.classList.add("translating");
-      setHTML(blockEl, translatedText);
-    }
-  } else {
-    // Fallback for other types
-    blockEl.classList.add("translating");
-    setHTML(blockEl, translatedText);
-  }
-
-  // Re-render math (KaTeX) in the updated block
   try {
     if (window.renderMathInElement) {
       renderMathInElement(blockEl, {
@@ -1944,13 +1993,10 @@ function replaceBlockContent(blockId, translatedText) {
           { left: "$$", right: "$$", display: true },
           { left: "$", right: "$", display: false },
         ],
+        throwOnError: false,
       });
     }
-  } catch (e) {
-    // KaTeX rendering might fail, ignore
-  }
-
-  // Re-resolve images in the updated block
+  } catch (e) {}
   try {
     void resolveImages(blockEl);
   } catch (e) {}
@@ -1960,56 +2006,6 @@ function replaceBlockContent(blockId, translatedText) {
   setTimeout(() => {
     blockEl.classList.remove("typing");
   }, 300);
-}
-
-// Reconstruct translated content from blocks
-function reconstructTranslatedContent(blocks) {
-  const parts = [];
-  for (const block of blocks) {
-    // Try to find by originalId mapping
-    let el = null;
-
-    if (window._filteredBlocksMap) {
-      const originalId = window._filteredBlocksMap.get(block.id);
-      if (originalId !== undefined) {
-        el = document.querySelector(`[data-block-id="${originalId}"]`);
-      }
-    }
-
-    if (!el) {
-      el = document.querySelector(`[data-block-id="${block.id}"]`);
-    }
-
-    if (!el) {
-      el = document.querySelector(`[data-id="${block.id}"]`);
-    }
-
-    if (el) {
-      parts.push(el.textContent);
-    } else {
-      parts.push(block.content);
-    }
-  }
-  return parts.join("\n\n");
-}
-
-// Animate cached translation (simulate streaming effect)
-async function animateTranslation(blocks, translatedMarkdown) {
-  const translatedBlocks = translatedMarkdown.split("\n\n");
-
-  for (let i = 0; i < blocks.length; i++) {
-    const block = blocks[i];
-    const translated = translatedBlocks[i] || block.content;
-
-    // Replace with typing effect
-    replaceBlockContent(block.id, translated);
-
-    // Small delay for animation effect
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
-    const progress = ((i + 1) / blocks.length) * 100;
-    updateTranslationUI(`加载中... ${Math.round(progress)}%`, progress);
-  }
 }
 
 // Show toggle button
@@ -2022,47 +2018,23 @@ function handleToggle() {
   // Don't allow toggle during translation
   if (translationState.isTranslating) {
     showToast("翻译进行中，请等待翻译完成", "info");
-    translationState.showOriginal = false;
     return;
   }
-  translationState.showOriginal = !translationState.showOriginal;
-  if (translationState.showOriginal) {
-    // Show original
-    renderContentPreview();
-    reassociateBoxes();
-  } else {
-    // Show translated - apply cached blocks if available
-    if (
-      translationState.translatedBlocks &&
-      translationState.translatedBlocks.length > 0
-    ) {
-      _appliedBlockIds = new Set();
-      for (const block of translationState.translatedBlocks) {
-        if (!block.skipTranslation) {
-          replaceBlockContent(block.blockId, block.translatedHtml);
-        }
-      }
-      // Re-render math and images
-      try {
-        if (window.renderMathInElement) {
-          renderMathInElement($("#contentBody"), {
-            delimiters: [
-              { left: "$$", right: "$$", display: true },
-              { left: "$", right: "$", display: false },
-            ],
-          });
-        }
-      } catch (e) {}
-      try {
-        void resolveImages($("#contentBody"));
-      } catch (e) {}
-    } else {
-      // No translated blocks available, show original
-      renderContentPreview();
-      reassociateBoxes();
-      translationState.showOriginal = true;
-    }
+  if (
+    !translationState.translatedBlocks ||
+    !translationState.translatedBlocks.length
+  ) {
+    showToast("暂无译文可切换", "info");
+    return;
   }
+
+  // Same render pipeline for EN/ZH — only the text content differs.
+  translationState.showOriginal = !translationState.showOriginal;
+  renderContentPreview();
+  reassociateBoxes();
+  // reassociateBoxes re-links PDF boxes after render; re-apply highlight now.
+  if (state.pinnedId !== null) setActiveClasses(state.pinnedId);
+  else if (state.activeId !== null) setActiveClasses(state.activeId);
   updateToggleButtonText();
 }
 
@@ -2078,39 +2050,6 @@ function reassociateBoxes() {
       rec.box = box;
     }
   });
-}
-
-function updateContentDisplay() {
-  const body = $("#contentBody");
-
-  if (!translationState.translatedMarkdown || translationState.showOriginal) {
-    // Show original
-    renderContentPreview();
-  } else {
-    // Show translated
-    let html = translationState.translatedMarkdown
-      .replace(/\n\n/g, "</p><p>")
-      .replace(/\n/g, "<br>")
-      .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
-      .replace(/\*(.*?)\*/g, "<em>$1</em>")
-      .replace(/`(.*?)`/g, "<code>$1</code>");
-
-    if (!html.startsWith("<")) {
-      html = `<p>${html}</p>`;
-    }
-
-    // Add block IDs for streaming translation
-    const blocks = state.data.blocks || [];
-    let htmlWithIds = "";
-
-    for (const block of blocks) {
-      if (block.html) {
-        htmlWithIds += `<div class="content-block original" data-block-id="${block.id}">${block.html}</div>`;
-      }
-    }
-
-    setHTML(body, htmlWithIds || html);
-  }
 }
 
 function updateToggleButtonText() {
@@ -2154,20 +2093,6 @@ function showTranslationSuccess() {
 
   // Show success toast
   showToast("翻译完成！", "success");
-}
-
-function showTranslationError(message) {
-  const translationStatus = $("#translationStatus");
-  translationStatus.style.display = "inline-block";
-  translationStatus.textContent = message;
-  translationStatus.style.color = "var(--accent-red, #F44336)";
-
-  // Show toast notification
-  showToast(message, "error");
-
-  setTimeout(() => {
-    translationStatus.style.display = "none";
-  }, 5000);
 }
 
 // Toast notification system

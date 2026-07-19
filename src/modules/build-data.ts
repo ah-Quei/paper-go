@@ -6,6 +6,8 @@
  * The caller provides the parsed JSON objects and path options.
  */
 
+import { ensureFencedCodeBody, stripCodeFence } from "./code-lang";
+
 // ---------- types ----------
 
 export interface Block {
@@ -83,17 +85,20 @@ function sanitizeText(text: string | undefined | null): string {
   //    as a math delimiter by KaTeX. Stash as a placeholder so it survives
   //    HTML escaping and is restored as a literal $ (not math).
   text = text.replace(/\\\$/g, () => stash("$"));
-  // 2) protect math segments $...$ (non-greedy, no nested $)
-  text = text.replace(/\$([^$]+)\$/g, (m) => stash(m));
+  // 2) protect display math $$...$$ first (allow newlines)
+  text = text.replace(/\$\$([\s\S]+?)\$\$/g, (m) => stash(m));
+  // 3) protect inline math $...$ (non-greedy, no nested $, no newlines)
+  text = text.replace(/\$([^$\n]+?)\$/g, (m) => stash(m));
   // 3) protect intended <sup>...</sup> and <sub>...</sub>
   text = text.replace(/<\/?su[bp]>/g, (m) => stash(m));
   // 4) remove Markdown escape backslashes that MinerU leaves in text fields
-  //    (e.g. \_ → _, \* → *, \` → `). These are Markdown escape sequences
-  //    from full.md that leaked into content_list.json text fields. Only
-  //    remove the backslash before common Markdown-special chars; leave
+  //    (e.g. \_ → _, \* → *, \- → -, \` → `). These are Markdown escape
+  //    sequences from full.md that leaked into content_list.json text fields.
+  //    Only strip the backslash before common Markdown-special chars; leave
   //    other backslashes (e.g. LaTeX \frac) untouched since those are inside
   //    $...$ math already stashed above.
-  text = text.replace(/\\([_`*#[\]()~|\\>])/g, "$1");
+  //    Include list/punctuation escapes: - + . ! { } etc.
+  text = text.replace(/\\([_`*#[\]()~|\\>\-+.!{}])/g, "$1");
   // 5) escape the rest (quote=false: only & < >)
   text = escapeHtml(text, false);
   // 6) restore placeholders
@@ -128,10 +133,19 @@ function renderBlock(b: any, dataDir: string): string {
     return `<p>${inner}</p>`;
   }
 
-  if (t === "header")
-    return `<p class='page-header'>${sanitizeText(b.text)}</p>`;
-  if (t === "page_footnote")
-    return `<p class='footnote'>${sanitizeText(b.text)}</p>`;
+  // Page chrome from MinerU — do not show in markdown panel.
+  // (header / footer / page_number / page_header / page_footnote / aside_text)
+  if (
+    t === "header" ||
+    t === "footer" ||
+    t === "page_header" ||
+    t === "page_footer" ||
+    t === "page_number" ||
+    t === "page_footnote" ||
+    t === "aside_text"
+  ) {
+    return "";
+  }
   if (t === "ref_text")
     return `<p class='ref-item'>${sanitizeText(b.text)}</p>`;
 
@@ -172,23 +186,24 @@ function renderBlock(b: any, dataDir: string): string {
       );
     }
 
-    let lang = "";
-    const m = body.match(/^```(\w+)?\n/);
-    if (m) {
-      lang = m[1] || "";
-      body = body.slice(m[0].length);
-    }
-    if (body.endsWith("```")) {
-      body = body.slice(0, -3);
-    }
-    body = escapeHtml(body, true).replace(/\s+$/, "");
+    // Normalize fence + detect language so highlight.js can color syntax.
+    body = ensureFencedCodeBody(body);
+    const stripped = stripCodeFence(body);
+    const lang = stripped.lang;
+    const codeText = escapeHtml(stripped.code, true).replace(/\s+$/, "");
     const cap = captionHtml(b.code_caption);
     const langCls = lang ? `language-${lang}` : "";
     return (
       `<figure class='fig code-fig'>` +
-      `<pre><code class='${langCls}'>${body}</code></pre>` +
+      `<pre><code class='${langCls}'>${codeText}</code></pre>` +
       `<figcaption>${cap}</figcaption></figure>`
     );
+  }
+
+  if (t === "equation") {
+    // Display math: preserve the $$...$$ format for KaTeX
+    const text = b.text || "";
+    return `<div class="equation">${text}</div>`;
   }
 
   return "";

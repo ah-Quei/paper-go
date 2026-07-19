@@ -35,6 +35,7 @@ async function loadFromCache(
   item: Zotero.Item,
   extracted: ExtractedData,
 ): Promise<void> {
+  // Use cache as-is. Code refine only runs in the extract pipeline, not on open.
   const paperData = buildPaperData(extracted.contentList, extracted.layout, {
     dataDir: extracted.dataDirName,
     pdfPath: extracted.originPdfPath,
@@ -90,13 +91,22 @@ export function registerAutoSetup(): void {
     try {
       const reader = event?.reader;
       const itemID = reader?.itemID;
+      ztoolkit.log("[MinerU] auto-setup: renderToolbar fired, itemID", itemID);
       if (!itemID) return;
       const item = Zotero.Items.get(itemID);
-      if (!isPdfAttachment(item)) return;
-      if (hasPaperEntry(itemID)) return; // already loaded
+      if (!isPdfAttachment(item)) {
+        ztoolkit.log("[MinerU] auto-setup: not a PDF attachment");
+        return;
+      }
+      if (hasPaperEntry(itemID)) {
+        ztoolkit.log("[MinerU] auto-setup: already loaded", itemID);
+        return; // already loaded
+      }
       // Wait for the reader to finish initializing before attaching.
       if (reader._initPromise) await reader._initPromise;
-      void autoSetupIfCached(item);
+      ztoolkit.log("[MinerU] auto-setup: attempting cached load for", itemID);
+      const ok = await autoSetupIfCached(item);
+      ztoolkit.log("[MinerU] auto-setup: cached load result", ok);
     } catch (e) {
       ztoolkit.log("[MinerU] auto-setup listener error", e);
     }

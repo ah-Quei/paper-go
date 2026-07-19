@@ -102,14 +102,79 @@ function main() {
     // ignore — likely no process running
   }
 
-  // 5. Launch Zotero
-  console.log("[dev-install] Launching Zotero...");
+  // 5. Start on the library pane only — do NOT restore previous PDF reader tabs.
+  // Otherwise Zotero reopens the last paper (often without MinerU data loaded).
+  resetSessionToLibrary(profileDir);
+
+  // 6. Launch Zotero (no extra args / no auto-open of items)
+  console.log("[dev-install] Launching Zotero (library view)...");
   const child = spawn(zoteroBin, [], {
     detached: true,
     stdio: "ignore",
   });
   child.unref();
   console.log("[dev-install] Done. Zotero PID:", child.pid);
+}
+
+/** Keep only library tabs in session.json so dev launch does not reopen PDFs. */
+function resetSessionToLibrary(profileDir) {
+  const sessionPath = path.join(profileDir, "session.json");
+  try {
+    if (!fs.existsSync(sessionPath)) {
+      console.log("[dev-install] No session.json — Zotero will open default library.");
+      return;
+    }
+    const raw = fs.readFileSync(sessionPath, "utf8");
+    let data;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      console.warn("[dev-install] session.json unreadable; leaving as-is");
+      return;
+    }
+    if (!data || !Array.isArray(data.windows)) {
+      console.log("[dev-install] session.json has no windows; leaving as-is");
+      return;
+    }
+
+    let removed = 0;
+    for (const win of data.windows) {
+      if (!win || !Array.isArray(win.tabs)) continue;
+      const before = win.tabs.length;
+      win.tabs = win.tabs.filter((t) => t && t.type === "library");
+      removed += before - win.tabs.length;
+      // Ensure at least one library tab is selected
+      if (!win.tabs.length) {
+        win.tabs = [
+          {
+            type: "library",
+            title: "",
+            selected: true,
+            data: { icon: "library" },
+          },
+        ];
+      } else {
+        win.tabs.forEach((t, i) => {
+          t.selected = i === 0;
+        });
+      }
+      if (win.type == null) win.type = "pane";
+    }
+
+    // Backup once per run then write cleaned session
+    const bak = sessionPath + ".dev-bak";
+    try {
+      fs.copyFileSync(sessionPath, bak);
+    } catch {
+      /* ignore backup failure */
+    }
+    fs.writeFileSync(sessionPath, JSON.stringify(data), "utf8");
+    console.log(
+      `[dev-install] session.json: closed ${removed} reader tab(s), library only`,
+    );
+  } catch (e) {
+    console.warn("[dev-install] failed to reset session.json:", e.message || e);
+  }
 }
 
 main();

@@ -89,6 +89,13 @@ export const BUILTIN_SYSTEM_RULES = `
 - type="image": 图片块，保持原样，不翻译
 - type="skip": 跳过翻译的块（如表格体、代码体），保持原样返回
 
+### 块内 HTML 注释（极重要）
+输入中可能出现 <!-- META: ... --> 注释（例如「这是标题」）。
+这些是**只给你看的内部提示**，说明该块角色。
+- 必须阅读并遵守提示含义
+- **绝对禁止**把注释本身或提示文字写进译文
+- 返回的 <block> 内不要包含任何 <!-- --> 注释
+
 ### 不完整句子处理
 
 当遇到不完整的句子时（如被图片分割的段落）：
@@ -124,6 +131,7 @@ export const BUILTIN_SYSTEM_RULES = `
 - 合并多个块！
 - 改变块的顺序！
 - 对skip="true"的块进行翻译！
+- 把 <!-- ... --> 提示符号或提示文案复制进译文！
 `;
 
 export function getAIConfig(): AITranslationConfig {

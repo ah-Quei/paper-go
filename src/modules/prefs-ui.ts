@@ -19,7 +19,8 @@ export function registerPrefs(): void {
       // "prefs-title" lives in addon.ftl (loaded by initLocale), NOT
       // preferences.ftl (which is only loaded inside the pane itself).
       label: getString("prefs-title"),
-      image: `chrome://${config.addonRef}/content/icons/icon.png`,
+      // 48px derived from the sidenav dual-doc icon (20px line PNG looks empty here).
+      image: `chrome://${config.addonRef}/content/icons/icon-48.png`,
     });
   } catch (e) {
     ztoolkit.log("Failed to register preferences pane", e);

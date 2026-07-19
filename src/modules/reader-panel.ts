@@ -2,12 +2,10 @@
  * Register a "MinerU 翻译" section in Zotero's reader sidebar via
  * ItemPaneManager.registerSection.
  *
- * The section is enabled for any reader tab that has a PDF attachment. Based
- * on the state of that attachment it shows one of:
- *   1. The translation panel iframe — when MinerU data is already loaded
- *   2. A "Process with MinerU" button — when no cached extraction exists
- *   3. Auto-loads from cache then shows the translation panel — when a cached
- *      extraction exists but hasn't been attached yet
+ * The sidenav tab is hidden by default. It only becomes enabled after the user
+ * explicitly opens a paper via the right-click menu ("View with MinerU"),
+ * which activates the panel and loads paper data. Closing the reader tab hides
+ * the tab again.
  *
  * The body hosts a chrome:// iframe (reader-panel.html) that renders the
  * translated markdown + translation controls. We wire it to the ReaderSession
@@ -15,9 +13,8 @@
  */
 
 import { config } from "../../package.json";
-import { hasPaperEntry } from "./paper-store";
+import { hasPaperEntry, isMinerUPanelActivated } from "./paper-store";
 import { attachPanelIframe } from "./reader-window";
-import { autoSetupIfCached } from "./auto-setup";
 
 const PANE_ID = "mineruviewer-reader-panel";
 const IFRAME_ID = "mineru-reader-panel-frame";
@@ -106,14 +103,16 @@ export function registerReaderPanel(): void {
       paneID: PANE_ID,
       pluginID: config.addonID,
       header: {
-        icon: `chrome://${config.addonRef}/content/icons/icon@0.5x.png`,
+        // Same dual-doc asset as the reader sidenav tab.
+        icon: `chrome://${config.addonRef}/content/icons/icon-sidenav.png`,
         l10nID: `${config.addonRef}-reader-panel-head`,
-        darkIcon: `chrome://${config.addonRef}/content/icons/icon@0.5x.png`,
+        darkIcon: `chrome://${config.addonRef}/content/icons/icon-sidenav.png`,
       },
       sidenav: {
-        icon: `chrome://${config.addonRef}/content/icons/icon@0.5x.png`,
+        // Reader right-rail: 20px dual-doc PNG (the canonical plugin icon).
+        icon: `chrome://${config.addonRef}/content/icons/icon-sidenav.png`,
         l10nID: `${config.addonRef}-reader-panel-sidenav`,
-        darkIcon: `chrome://${config.addonRef}/content/icons/icon@0.5x.png`,
+        darkIcon: `chrome://${config.addonRef}/content/icons/icon-sidenav.png`,
       },
       bodyXHTML: `<html:div id="${ACTION_VIEW_ID}" style="display:none;flex:1;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;font-family:sans-serif">
           <html:div style="font-size:14px;color:var(--fill-secondary,#666)">该论文尚未用 MinerU 解析</html:div>
@@ -127,11 +126,14 @@ export function registerReaderPanel(): void {
         // nothing synchronous needed
       },
       onItemChange: ({ item, setEnabled, tabType }) => {
-        // Enable for any reader tab that has a PDF attachment — regardless of
-        // whether MinerU data is already loaded. The body content is decided
-        // in onAsyncRender.
+        // Only show the MinerU sidenav tab after the user explicitly opens it
+        // via the right-click menu ("View with MinerU"), not for every PDF.
         const attId = resolvePdfAttachmentID(item);
-        const enabled = tabType === "reader" && attId !== null;
+        const enabled =
+          tabType === "reader" &&
+          attId !== null &&
+          isMinerUPanelActivated(attId) &&
+          hasPaperEntry(attId);
         setEnabled(enabled as any);
         return true;
       },
@@ -154,8 +156,9 @@ export function registerReaderPanel(): void {
         const attId = resolvePdfAttachmentID(item);
         if (attId === null) return;
 
-        // State 1: MinerU data already loaded → show translation panel.
-        if (hasPaperEntry(attId)) {
+        // Section is only enabled after right-click activation + paper data.
+        // Just wire the translation panel when data is present.
+        if (hasPaperEntry(attId) && isMinerUPanelActivated(attId)) {
           showTranslationView(body);
           const iframe = body.querySelector(`#${IFRAME_ID}`) as any;
           if (iframe) {
@@ -164,23 +167,8 @@ export function registerReaderPanel(): void {
           return;
         }
 
-        // State 3: cached extraction exists but not loaded → auto-load.
-        const attachment = Zotero.Items.get(attId);
-        if (attachment) {
-          const loaded = await autoSetupIfCached(attachment);
-          if (loaded && hasPaperEntry(attId)) {
-            showTranslationView(body);
-            const iframe = body.querySelector(`#${IFRAME_ID}`) as any;
-            if (iframe) {
-              attachPanelIframe(attId, iframe, body.ownerGlobal as Window);
-            }
-            return;
-          }
-        }
-
-        // State 2: no cache → show the "Process with MinerU" button.
+        // Not activated — keep body empty (section should already be disabled).
         showActionView(body);
-        if (attachment) wireProcessButton(body, attachment);
       },
       onToggle: () => {},
     });

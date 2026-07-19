@@ -5,7 +5,6 @@ import {
   registerReaderPanel,
   unregisterReaderPanel,
 } from "./modules/reader-panel";
-import { registerAutoSetup, unregisterAutoSetup } from "./modules/auto-setup";
 import { createZToolkit } from "./utils/ztoolkit";
 
 async function onStartup() {
@@ -30,11 +29,8 @@ async function onStartup() {
   } catch (e) {
     ztoolkit.log("registerReaderPanel failed", e);
   }
-  try {
-    registerAutoSetup();
-  } catch (e) {
-    ztoolkit.log("registerAutoSetup failed", e);
-  }
+  // Intentionally NOT registering auto-setup: the MinerU sidebar tab should
+  // only appear after the user right-clicks "View with MinerU".
 
   await Promise.all(
     Zotero.getMainWindows().map((win) => onMainWindowLoad(win)),
@@ -72,11 +68,6 @@ function onShutdown(): void {
     unregisterReaderPanel();
   } catch (e) {
     ztoolkit.log("unregisterReaderPanel failed", e);
-  }
-  try {
-    unregisterAutoSetup();
-  } catch (e) {
-    ztoolkit.log("unregisterAutoSetup failed", e);
   }
   ztoolkit.unregisterAll();
   addon.data.alive = false;

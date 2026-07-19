@@ -10,9 +10,11 @@ import { extractPdf, getToken } from "./mineru-client";
 import {
   getCachedExtract,
   extractAndCache,
+  clearExtractCache,
   type ExtractedData,
 } from "./zip-cache";
 import { buildPaperData } from "./build-data";
+import { refineCodeBlocks } from "./code-refine";
 import { openReaderViewer } from "./reader-window";
 
 /** Resolve the selected item to a PDF attachment path (or null).
@@ -104,13 +106,42 @@ export async function extractAndShow(
 
   try {
     let extracted: ExtractedData | null = null;
+    // View-from-cache: skip MinerU API + skip code-refine LLM.
+    let fromCache = false;
+    ztoolkit.log(
+      "[MinerU] extractAndShow start, force=",
+      force,
+      "pdf=",
+      pdfPath,
+    );
 
-    if (!force) {
+    if (force) {
+      // Explicit re-parse: wipe cache → MinerU → code refine.
+      popup.changeLine({
+        text: "清除本地缓存…",
+        type: "default",
+        progress: 35,
+      });
+      await clearExtractCache(pdfPath);
+      extracted = null;
+      fromCache = false;
+    } else {
       extracted = await getCachedExtract(pdfPath);
+      if (extracted) {
+        fromCache = true;
+        ztoolkit.log("[MinerU] using cached extract:", extracted.cacheDir);
+        popup.changeLine({
+          text: "读取本地缓存…",
+          type: "default",
+          progress: 70,
+        });
+      }
     }
 
     if (!extracted) {
+      fromCache = false;
       popup.changeLine({ text: getString("progress-uploading"), progress: 40 });
+      ztoolkit.log("[MinerU] calling MinerU API (upload + parse)…");
       const zipUrl = await extractPdf(pdfPath, {
         modelVersion: getPref("modelVersion"),
         enableTable: getPref("enableTable"),
@@ -124,6 +155,57 @@ export async function extractAndShow(
         progress: 85,
       });
       extracted = await extractAndCache(pdfPath, zipUrl);
+      ztoolkit.log("[MinerU] fresh extract ready:", extracted.cacheDir);
+    }
+
+    let contentList = extracted.contentList;
+
+    // Code refine only after a fresh MinerU run (first time or force reparse).
+    // "View with MinerU" on cache must not call the LLM every open.
+    if (!fromCache) {
+      popup.changeLine({
+        text: "整理代码块…",
+        type: "default",
+        progress: 90,
+      });
+      try {
+        const refined = await refineCodeBlocks(contentList, {
+          cacheDir: extracted.cacheDir,
+          onProgress: (msg, p) => {
+            popup.changeLine({
+              text: msg,
+              type: "default",
+              progress: p ?? 92,
+            });
+          },
+        });
+        contentList = refined.contentList;
+        if (!refined.skipped && refined.changed > 0) {
+          ztoolkit.log(
+            "[MinerU] code refine applied:",
+            refined.changed,
+            "/",
+            refined.total,
+          );
+        }
+      } catch (e: any) {
+        const msg =
+          e?.message ||
+          (typeof e === "string" ? e : null) ||
+          (() => {
+            try {
+              return JSON.stringify(e);
+            } catch {
+              return String(e);
+            }
+          })();
+        ztoolkit.log(
+          "[MinerU] code refine failed, using raw MinerU output:",
+          msg,
+        );
+      }
+    } else {
+      ztoolkit.log("[MinerU] skip code refine (view from cache)");
     }
 
     popup.changeLine({
@@ -133,7 +215,7 @@ export async function extractAndShow(
     });
     popup.startCloseTimer(3000);
 
-    const paperData = buildPaperData(extracted.contentList, extracted.layout, {
+    const paperData = buildPaperData(contentList, extracted.layout, {
       dataDir: extracted.dataDirName,
       pdfPath: extracted.originPdfPath,
       blockList: extracted.blockList,

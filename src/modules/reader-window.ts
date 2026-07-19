@@ -12,12 +12,27 @@
  */
 
 import { config } from "../../package.json";
-import { setPaperEntry, getPaperEntry, type PaperEntry } from "./paper-store";
+import {
+  setPaperEntry,
+  getPaperEntry,
+  activateMinerUPanel,
+  deactivateMinerUPanel,
+  deletePaperEntry,
+  type PaperEntry,
+} from "./paper-store";
 import {
   injectOverlay,
   scrollPdfToBlock,
   teardownOverlay,
+  setOverlayPinned,
+  setOverlayHover,
 } from "./reader-overlay";
+import {
+  getActiveReaderTheme,
+  pushThemeToPanel,
+  watchReaderTheme,
+  type ReaderThemeColors,
+} from "./reader-theme";
 
 
 /** Translation cache file name stored alongside MinerU extraction results. */
@@ -117,6 +132,11 @@ interface ReaderSession {
   win: Window;
   /** True while a PAPER_DATA injection poll loop is running. */
   injecting: boolean;
+  /** Poll timer that cleans up when the reader tab is closed. */
+  closePollTimer: ReturnType<typeof setInterval> | null;
+  /** Unsubscribe from PDF reader theme changes. */
+  unwatchTheme: (() => void) | null;
+  lastTheme: ReaderThemeColors | null;
 }
 
 const sessions = new Map<number, ReaderSession>();
@@ -132,9 +152,33 @@ function attachPanelBridge(session: ReaderSession): void {
   if (!iframe) return;
 
   const handler = async (event: MessageEvent) => {
-    if (event.source !== iframe.contentWindow) return;
+    // Note: We don't check event.source strictly because in Zotero's chrome
+    // environment, Xray wrappers may cause reference mismatches between
+    // iframe.contentWindow and event.source. Instead, we rely on explicit
+    // message type checking below.
     const msg = event.data;
     if (!msg || !msg.type) return;
+
+    // Ignore messages clearly meant for another paper's session.
+    // (Multiple sessions each register a listener on the same main window.)
+    if (
+      msg.itemID != null &&
+      Number(msg.itemID) !== Number(session.itemID)
+    ) {
+      return;
+    }
+
+    // Log host-bound messages (including reprocess).
+    if (
+      msg.type.startsWith("panel") ||
+      msg.type === "scrollToBlock" ||
+      msg.type === "reprocess" ||
+      msg.type === "saveTranslationCache" ||
+      msg.type === "loadTranslationCache" ||
+      msg.type === "clearTranslationCache"
+    ) {
+      ztoolkit.log("[MinerU] chrome received message:", msg.type, msg);
+    }
 
     if (msg.type === "saveTranslationCache" && session.cacheDir) {
       await saveTranslationCache(session.cacheDir, msg.data);
@@ -144,6 +188,18 @@ function attachPanelBridge(session: ReaderSession): void {
         { type: "saveTranslationCacheResult", success: true },
         "*",
       );
+    } else if (msg.type === "clearTranslationCache" && session.cacheDir) {
+      try {
+        const cacheFile = PathUtils.join(
+          session.cacheDir,
+          "translation_cache.json",
+        );
+        if (await IOUtils.exists(cacheFile)) await IOUtils.remove(cacheFile);
+        session.entry.translationCache = null;
+        ztoolkit.log("[MinerU] translation cache cleared for", session.itemID);
+      } catch (e) {
+        ztoolkit.log("[MinerU] clearTranslationCache failed", e);
+      }
     } else if (msg.type === "loadTranslationCache") {
       iframe.contentWindow?.postMessage(
         {
@@ -156,20 +212,55 @@ function attachPanelBridge(session: ReaderSession): void {
       // Panel wants the native PDF to jump to a block's page+bbox
       scrollPdfToBlock(session.reader, msg.page, msg.bbox);
     } else if (msg.type === "highlightBlockInPdf") {
-      // Panel wants a bbox overlay highlighted on the PDF
+      // Panel wants a bbox overlay highlighted on the PDF (legacy hover)
       const overlay = (await import("./reader-overlay")).highlightOverlayBox;
       overlay(session.reader, msg.blockId);
+    } else if (msg.type === "panelHoverBlock") {
+      // Panel block hovered → highlight the corresponding PDF box + partners
+      setOverlayHover(session.reader, msg.blockId);
+    } else if (msg.type === "panelLeaveHover") {
+      // Panel block hover left → clear hover highlight (respect pinned)
+      setOverlayHover(session.reader, null);
+    } else if (msg.type === "panelClickBlock") {
+      // Panel block clicked → pin + scroll PDF to the block
+      ztoolkit.log("[MinerU] panelClickBlock received, blockId:", msg.blockId);
+      setOverlayPinned(session.reader, msg.blockId);
+      ztoolkit.log("[MinerU] setOverlayPinned done");
     } else if (msg.type === "reprocess") {
-      // Panel wants to re-run MinerU extraction for this attachment
-      ztoolkit.log("[MinerU] reprocess requested for", session.itemID);
+      // Panel: force full re-parse (wipe cache + MinerU API + code refine).
+      ztoolkit.log("[MinerU] reprocess requested for itemID=", session.itemID);
       try {
         const item = Zotero.Items.get(session.itemID);
-        if (item) {
-          const { extractAndShow } = await import("./pipeline");
-          void extractAndShow(true, { items: [item] });
+        if (!item) {
+          ztoolkit.log("[MinerU] reprocess: item not found", session.itemID);
+          iframe.contentWindow?.postMessage(
+            { type: "reprocessResult", ok: false, error: "item-not-found" },
+            "*",
+          );
+          return;
         }
-      } catch (e) {
+        iframe.contentWindow?.postMessage(
+          { type: "reprocessResult", ok: true, phase: "started" },
+          "*",
+        );
+        const { extractAndShow } = await import("./pipeline");
+        // force=true: wipe cache + MinerU API + code refine. Await so errors surface.
+        await extractAndShow(true, { items: [item] });
+        ztoolkit.log("[MinerU] reprocess finished for", session.itemID);
+        iframe.contentWindow?.postMessage(
+          { type: "reprocessResult", ok: true, phase: "done" },
+          "*",
+        );
+      } catch (e: any) {
         ztoolkit.log("[MinerU] reprocess failed", e);
+        iframe.contentWindow?.postMessage(
+          {
+            type: "reprocessResult",
+            ok: false,
+            error: String(e?.message || e),
+          },
+          "*",
+        );
       }
     }
   };
@@ -198,6 +289,9 @@ export function attachPanelIframe(
       messageHandler: null,
       win,
       injecting: false,
+      closePollTimer: null,
+      unwatchTheme: null,
+      lastTheme: null,
     };
     sessions.set(itemID, session);
   } else {
@@ -209,6 +303,9 @@ export function attachPanelIframe(
   }
   injectPaperDataIntoIframe(session);
   attachPanelBridge(session);
+  ensureThemeWatch(session);
+  if (session.lastTheme) pushThemeToPanel(iframe, session.lastTheme);
+  else pushThemeToPanel(iframe, getActiveReaderTheme(win));
 }
 
 /** Inject PAPER_DATA + aiConfig + translationCache into the panel iframe.
@@ -230,8 +327,14 @@ function injectPaperDataIntoIframe(session: ReaderSession): void {
 
   const buildData = () => {
     const pd = session.entry.paperData;
+    pd.itemID = session.itemID;
     pd.aiConfig = session.entry.aiConfig;
     pd.translationCache = session.entry.translationCache;
+    // Also stamp the current PDF reader theme so the panel can theme itself
+    // even before the first postMessage arrives.
+    const theme = getActiveReaderTheme(session.win);
+    session.lastTheme = theme;
+    pd.readerTheme = theme;
     return pd;
   };
 
@@ -270,9 +373,11 @@ function injectPaperDataIntoIframe(session: ReaderSession): void {
       try {
         const pd = buildData();
         contentWindow.PAPER_DATA = pd;
+        contentWindow.READER_THEME = pd.readerTheme;
         // Verify the assignment survived (window not swapped underneath us).
         if (contentWindow.PAPER_DATA === pd) {
           session.injecting = false;
+          pushThemeToPanel(iframe, pd.readerTheme);
           ztoolkit.log("[MinerU] PAPER_DATA injected into panel iframe");
           return;
         }
@@ -327,6 +432,9 @@ export async function preparePaperEntry(
     }
   }
 
+  // Stamp attachment id so the panel can scope postMessage to this session.
+  paperData.itemID = itemID;
+
   const entry: PaperEntry = {
     paperData,
     cacheDir,
@@ -367,21 +475,50 @@ export async function attachToReader(
       messageHandler: null,
       win,
       injecting: false,
+      closePollTimer: null,
+      unwatchTheme: null,
+      lastTheme: null,
     };
     sessions.set(itemID, session);
   } else {
     session.reader = reader;
     session.win = win;
+    session.entry = entry;
   }
+  ensureThemeWatch(session);
 
   await reader._initPromise;
+  ztoolkit.log("[MinerU] attachToReader: reader ready, injecting overlay, blocks:", entry.paperData.blocks?.length, "reader._iframeWindow?", !!reader?._iframeWindow, "_internalReader?", !!reader?._internalReader, "_primaryView?", !!(reader?._internalReader?._primaryView));
   try {
-    await injectOverlay(reader, entry.paperData, (blockId: number) => {
-      // overlay box clicked → tell panel to highlight+scroll the block
-      session?.panelIframe?.contentWindow?.postMessage(
-        { type: "highlightBlock", blockId },
-        "*",
-      );
+    await injectOverlay(reader, entry.paperData, {
+      // overlay box clicked → pin on PDF + tell panel to pin + scroll
+      onBoxClick: (blockId: number) => {
+        ztoolkit.log("[MinerU] onBoxClick callback fired, blockId:", blockId);
+        ztoolkit.log("[MinerU] session?", !!session, "panelIframe?", !!session?.panelIframe);
+        setOverlayPinned(reader, blockId, true);
+        ztoolkit.log("[MinerU] setOverlayPinned done, posting message to panel...");
+        session?.panelIframe?.contentWindow?.postMessage(
+          { type: "pdfClickBlock", blockId },
+          "*",
+        );
+        ztoolkit.log("[MinerU] postMessage sent");
+      },
+      // overlay box hovered → highlight + tell panel to highlight (no scroll)
+      onBoxHover: (blockId: number) => {
+        setOverlayHover(reader, blockId);
+        session?.panelIframe?.contentWindow?.postMessage(
+          { type: "pdfHoverBlock", blockId },
+          "*",
+        );
+      },
+      // overlay box hover left → clear + tell panel to clear (respect pinned)
+      onBoxLeave: () => {
+        setOverlayHover(reader, null);
+        session?.panelIframe?.contentWindow?.postMessage(
+          { type: "pdfLeaveHover" },
+          "*",
+        );
+      },
     });
   } catch (e) {
     ztoolkit.log("[MinerU] overlay injection failed", e);
@@ -391,9 +528,123 @@ export async function attachToReader(
   // bridge is already wired; otherwise it will be wired by attachPanelIframe.
   if (session.panelIframe) attachPanelBridge(session);
 
+  // Watch for reader tab close → hide MinerU tab again until next menu use.
+  if (session.closePollTimer) clearInterval(session.closePollTimer);
+  session.closePollTimer = setInterval(() => {
+    const alive = ((Zotero.Reader as any)?._readers || []).some(
+      (r: any) => r === reader || r?.itemID === itemID,
+    );
+    if (!alive) {
+      disposeReaderSession(itemID);
+    }
+  }, 2000);
+
+  // Nudge the context item pane so section onItemChange re-runs and enables
+  // the MinerU sidenav tab (it was disabled before activation).
+  tryRefreshContextPane(win);
+
   // Auto-open the MinerU section in the reader's right sidebar so the user
   // doesn't see a blank/gray item pane before clicking the sidenav icon.
   focusReaderPanel(itemID, win);
+}
+
+/** Best-effort refresh of the reader context item pane after activation. */
+function tryRefreshContextPane(win: Window): void {
+  try {
+    const ctx = (win as any).ZoteroContextPane;
+    if (ctx && typeof ctx.update === "function") {
+      ctx.update();
+      return;
+    }
+  } catch {}
+  try {
+    // Fallback: re-render the selected item details if exposed.
+    const doc = win.document as any;
+    const deck = doc
+      .getElementById("zotero-context-pane-inner")
+      ?.querySelector("#zotero-context-pane-item-deck");
+    const details = deck?.selectedPanel || deck?.children?.[0];
+    if (details && typeof details.render === "function") details.render();
+  } catch {}
+}
+
+/**
+ * Open PDF via Zotero.Reader.open, recovering from stale reader/tab state.
+ *
+ * Zotero_Tabs.select does `tab.type` without a null check. If a ReaderTab is
+ * still in Zotero.Reader._readers but its tab was already closed, open() throws:
+ *   can't access property "type", tab is undefined
+ */
+async function safeOpenReader(itemID: number): Promise<void> {
+  const win = Zotero.getMainWindow() as any;
+  if (!win) throw new Error("No main Zotero window");
+
+  const purgeStaleReaders = () => {
+    const readers: any[] = (Zotero.Reader as any)._readers || [];
+    const tabs = win.Zotero_Tabs;
+    for (let i = readers.length - 1; i >= 0; i--) {
+      const r = readers[i];
+      if (!r || r.itemID !== itemID) continue;
+      const tabID = r.tabID;
+      let tabAlive = false;
+      try {
+        if (tabID && tabs && typeof tabs._getTab === "function") {
+          tabAlive = !!tabs._getTab(tabID)?.tab;
+        } else if (tabID && typeof tabs?.getTabIDByItemID === "function") {
+          // Public API fallback: if this item still has a tab, keep the reader.
+          tabAlive = tabs.getTabIDByItemID(itemID) === tabID;
+        }
+      } catch {
+        tabAlive = false;
+      }
+      if (!tabAlive) {
+        try {
+          r.close?.();
+        } catch {
+          /* ignore */
+        }
+        readers.splice(i, 1);
+        ztoolkit.log(
+          "[MinerU] purged stale reader for item", itemID, "tabID", tabID,
+        );
+      }
+    }
+    // If selectedID points at a removed tab, reset to library to avoid
+    // selectedType getter crashing later.
+    try {
+      if (tabs && typeof tabs._getTab === "function") {
+        const sel = tabs.selectedID;
+        if (sel && !tabs._getTab(sel)?.tab) {
+          tabs._selectedID = "zotero-pane";
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+
+  purgeStaleReaders();
+
+  try {
+    // location=null matches Zotero's own reopen path (not undefined).
+    await (Zotero.Reader as any).open(itemID, null, { openInWindow: false });
+  } catch (e: any) {
+    const msg = String(e?.message || e);
+    ztoolkit.log("[MinerU] Reader.open failed:", msg);
+    if (
+      msg.includes("tab is undefined") ||
+      msg.includes('"type"') ||
+      msg.includes("'type'")
+    ) {
+      purgeStaleReaders();
+      await (Zotero.Reader as any).open(itemID, null, {
+        openInWindow: false,
+        allowDuplicate: true,
+      });
+      return;
+    }
+    throw e;
+  }
 }
 
 /**
@@ -404,11 +655,11 @@ export async function openReaderViewer(
   paperData: any,
   attachmentItem: Zotero.Item,
 ): Promise<void> {
+  // Explicit user action (right-click menu) — enable the MinerU sidebar tab.
+  activateMinerUPanel(attachmentItem.id);
   await preparePaperEntry(paperData, attachmentItem);
   const win = Zotero.getMainWindow();
-  await (Zotero.Reader as any).open(attachmentItem.id, undefined, {
-    openInWindow: false,
-  });
+  await safeOpenReader(attachmentItem.id);
   await attachToReader(attachmentItem.id, win);
 }
 
@@ -477,13 +728,41 @@ async function waitForReader(
   return null;
 }
 
+/** Keep the markdown panel themed like the native PDF reader. */
+function ensureThemeWatch(session: ReaderSession): void {
+  if (session.unwatchTheme) return;
+  try {
+    session.unwatchTheme = watchReaderTheme(session.win, (theme) => {
+      session.lastTheme = theme;
+      if (session.panelIframe) pushThemeToPanel(session.panelIframe, theme);
+    });
+  } catch (e) {
+    ztoolkit.log("[MinerU] ensureThemeWatch failed", e);
+  }
+}
+
 /** Clean up a session when the reader tab closes. */
 export function disposeReaderSession(itemID: number): void {
   const session = sessions.get(itemID);
   if (!session) return;
+  if (session.closePollTimer) {
+    clearInterval(session.closePollTimer);
+    session.closePollTimer = null;
+  }
+  if (session.unwatchTheme) {
+    try {
+      session.unwatchTheme();
+    } catch {}
+    session.unwatchTheme = null;
+  }
   if (session.messageHandler) {
     session.win.removeEventListener("message", session.messageHandler);
   }
-  teardownOverlay(session.reader);
+  try {
+    teardownOverlay(session.reader);
+  } catch {}
   sessions.delete(itemID);
+  // Hide the MinerU tab again until the user re-opens via the menu.
+  deactivateMinerUPanel(itemID);
+  deletePaperEntry(itemID);
 }

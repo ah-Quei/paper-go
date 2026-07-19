@@ -297,15 +297,18 @@ main.workspace {
 .pdf-panel.show-boxes .hl-box {
   opacity: 1;
 }
-.hl-box:hover,
+/* Highlight is owned by JS classes only. Pure :hover would stack with a
+   different .active/.pinned box and produce two simultaneous highlights. */
 .hl-box.active {
   background: color-mix(in srgb, var(--c-meta) 18%, transparent);
   border-color: var(--c-meta);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--c-meta) 22%, transparent);
   z-index: 3;
+  opacity: 1;
 }
 .hl-box.pinned {
   background: color-mix(in srgb, var(--c-meta) 24%, transparent);
+  opacity: 1;
 }
 
 /* merge partners: blocks that the active one was merged with/from. They get
@@ -315,6 +318,7 @@ main.workspace {
   border-color: var(--c-meta);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--c-meta) 22%, transparent);
   z-index: 2;
+  opacity: 1;
 }
 .block.merge-partner {
   background: color-mix(in srgb, var(--c-meta) 14%, transparent);
@@ -478,13 +482,27 @@ main.workspace {
 .content-body figure.fig {
   margin: 18px 0;
 }
+/* Only image/chart media is centered — not code / table / algorithm figures. */
 .content-body .fig-media {
-  text-align: center;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
 }
 .content-body .fig-media img {
+  display: block;
   max-width: 100%;
+  height: auto;
+  margin: 0 auto;
   border-radius: 6px;
   border: 1px solid var(--border);
+}
+.content-body img:not(pre img):not(code img) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-left: auto;
+  margin-right: auto;
 }
 .content-body figcaption {
   font-size: 12.5px;
@@ -749,43 +767,7 @@ main.workspace {
   }
 }
 
-/* Streaming Translation Blocks */
-.content-block {
-  transition: all 0.3s ease;
-  border-left: 3px solid transparent;
-  padding: 8px 12px;
-  margin: 8px 0;
-  border-radius: 0 4px 4px 0;
-}
-
-.content-block.original {
-  border-left-color: #e5e7eb;
-}
-
-.content-block.translating {
-  border-left-color: #2563eb;
-  background: rgba(37, 99, 235, 0.03);
-}
-
-.content-block.translated {
-  border-left-color: #10b981;
-  background: rgba(16, 185, 129, 0.03);
-}
-
-.content-block.typing {
-  animation: typingPulse 0.3s ease;
-}
-
-@keyframes typingPulse {
-  0% {
-    opacity: 0.7;
-    transform: translateX(2px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
+/* Streaming Translation Blocks - removed: content-block class was never used */
 
 /* Translation indicator */
 .translation-indicator {
@@ -810,20 +792,4 @@ main.workspace {
   }
 }
 
-/* Streaming cursor effect */
-.content-block.translating::after {
-  content: "|";
-  color: #2563eb;
-  animation: blink 0.7s infinite;
-  margin-left: 2px;
-}
-
-@keyframes blink {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0;
-  }
-}
+/* Translation cursor effect - removed: content-block class was never used */

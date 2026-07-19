@@ -1,4 +1,6 @@
-/* ===== MinerU translation sidebar panel (native reader) ===== */
+/* ===== MinerU translation sidebar panel (native reader) =====
+   Colors are overridden at runtime to follow the PDF reader theme
+   (Original / Snow / Sepia / Dark / Black / custom). */
 :root {
   --bg: #f3f4f6;
   --panel: #ffffff;
@@ -10,7 +12,27 @@
   --accent-soft: #dbeafe;
   --accent-green: #16a34a;
   --accent-red: #dc2626;
+  --code-bg: #f6f8fa;
   --radius: 8px;
+  /* block type colors */
+  --c-title: #2563eb;
+  --c-text: #6366f1;
+  --c-image: #9333ea;
+  --c-chart: #db2777;
+  --c-table: #ea580c;
+  --c-code: #0d9488;
+  --c-meta: #6b7280;
+  color-scheme: light dark;
+}
+
+:root[data-color-scheme="dark"] {
+  --c-title: #7aa2ff;
+  --c-text: #a5b4fc;
+  --c-image: #c084fc;
+  --c-chart: #f472b6;
+  --c-table: #fb923c;
+  --c-code: #2dd4bf;
+  --c-meta: #94a3b8;
 }
 
 * {
@@ -95,58 +117,77 @@ body {
   padding: 12px 14px 24px;
 }
 .content-body {
-  font-size: 13.5px;
-  line-height: 1.7;
-  color: #28303c;
+  font-size: 15px;
+  line-height: 1.72;
+  color: var(--text);
 }
 .content-body h1 {
-  font-size: 18px;
-  margin: 22px 0 10px;
+  font-size: 21px;
+  margin: 30px 0 12px;
   line-height: 1.35;
 }
 .content-body h2 {
-  font-size: 16px;
-  margin: 20px 0 8px;
+  font-size: 18px;
+  margin: 26px 0 10px;
+  line-height: 1.35;
 }
 .content-body h3 {
-  font-size: 14.5px;
-  margin: 16px 0 6px;
+  font-size: 16px;
+  margin: 22px 0 8px;
 }
 .content-body h4,
 .content-body h5,
 .content-body h6 {
-  font-size: 13.5px;
-  margin: 14px 0 4px;
+  font-size: 15px;
+  margin: 18px 0 6px;
 }
 .content-body p {
-  margin: 0 0 10px;
+  margin: 0 0 12px;
 }
 .content-body .page-header {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-faint);
   text-align: right;
-  margin: 14px 0 4px;
+  margin: 18px 0 4px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 .content-body .footnote {
-  font-size: 11.5px;
-  color: var(--text-muted);
-  margin: 4px 0 12px;
-}
-.content-body .ref-item {
   font-size: 12px;
   color: var(--text-muted);
+  margin: 4px 0 14px;
+}
+.content-body .ref-item {
+  font-size: 12.5px;
+  color: var(--text-muted);
   margin: 0 0 4px;
+  line-height: 1.5;
 }
 .content-body figure.fig {
   margin: 14px 0;
 }
+/* Only image/chart media is centered — not code / table / algorithm figures. */
+.content-body .fig-media {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+}
 .content-body .fig-media img {
+  display: block;
   max-width: 100%;
   height: auto;
+  margin: 0 auto;
   border-radius: 4px;
   border: 1px solid var(--border);
+}
+/* Standalone images only (exclude anything inside pre/code). */
+.content-body img:not(pre img):not(code img) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-left: auto;
+  margin-right: auto;
 }
 .content-body figcaption {
   font-size: 12px;
@@ -170,46 +211,136 @@ body {
   border: 1px solid var(--border);
   padding: 4px 6px;
 }
+.content-body pre,
+.content-body .code-fig,
+.content-body .algorithm-fig {
+  text-align: left; /* never inherit image centering */
+}
 .content-body pre {
-  background: #f6f8fa;
+  background: var(--code-bg);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 10px;
-  overflow-x: auto;
+  border-radius: 10px;
+  padding: 12px 14px;
+  overflow: auto;
+  max-height: min(56vh, 520px);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.55;
+  color: var(--text);
+  /* Thin, themed scrollbar (Firefox) */
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-muted) 55%, transparent)
+    color-mix(in srgb, var(--code-bg) 70%, var(--border));
+}
+/* WebKit / Chromium thin scrollbar for code blocks */
+.content-body pre::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.content-body pre::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 4px;
+  border-radius: 999px;
+}
+.content-body pre::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-muted) 45%, transparent);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+.content-body pre::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-muted) 70%, transparent);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+.content-body pre::-webkit-scrollbar-corner {
+  background: transparent;
+}
+/* Same treatment for wide tables */
+.content-body .table-wrap {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-muted) 55%, transparent)
+    transparent;
+}
+.content-body .table-wrap::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+.content-body .table-wrap::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-muted) 45%, transparent);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+.content-body .table-wrap::-webkit-scrollbar-track {
+  background: transparent;
+}
+/* highlight.js: keep readable on our themed code surface */
+.content-body pre code.hljs {
+  background: transparent;
+  padding: 0;
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
 }
 .content-body code {
   font-family: "SF Mono", Menlo, Consolas, monospace;
   font-size: 12px;
+  color: inherit;
 }
 .content-body .algorithm-body {
   font-size: 12px;
   white-space: pre-wrap;
-  background: #f9fafb;
+  background: var(--code-bg);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 10px;
+  border-radius: 10px;
+  padding: 12px 14px;
+  color: var(--text);
+  overflow: auto;
+  max-height: min(56vh, 520px);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-muted) 55%, transparent)
+    transparent;
+}
+.content-body .algorithm-body::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.content-body .algorithm-body::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-muted) 45%, transparent);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+.content-body .algorithm-body::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 /* ---------- blocks ---------- */
 .block {
+  position: relative;
+  border-radius: 6px;
   padding: 2px 6px;
-  border-radius: 4px;
-  border-left: 2px solid transparent;
-  cursor: pointer;
-  transition: background 0.12s, border-color 0.12s;
+  margin: 0 -6px;
+  --c-meta: var(--c-text, #6366f1);
+  transition:
+    background 0.12s,
+    box-shadow 0.12s;
+  scroll-margin-top: 80px;
 }
 .block:hover {
-  background: var(--accent-soft);
-  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--c-meta) 8%, transparent);
 }
-.block.active {
-  background: rgba(255, 193, 7, 0.18);
-  border-left-color: var(--accent);
+.block.active,
+.block.pinned {
+  background: color-mix(in srgb, var(--c-meta) 12%, transparent);
 }
-.block.translating {
-  border-left-color: var(--accent);
+.block[data-type="title"] { --c-meta: var(--c-title); }
+.block[data-type="text"] { --c-meta: var(--c-text); }
+.block[data-type="image"] { --c-meta: var(--c-image); }
+.block[data-type="chart"] { --c-meta: var(--c-chart); }
+.block[data-type="table"] { --c-meta: var(--c-table); }
+.block[data-type="code"] { --c-meta: var(--c-code); }
+.block.merge-partner {
+  background: color-mix(in srgb, var(--c-meta) 14%, transparent);
 }
 .block.typing::after {
   content: "▋";
@@ -306,6 +437,8 @@ body {
   font-size: 13px;
   resize: vertical;
   box-sizing: border-box;
+  background: var(--panel);
+  color: var(--text);
 }
 .requirements-dialog .btn-row {
   display: flex;

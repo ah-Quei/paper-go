@@ -22,6 +22,13 @@ export interface PaperEntry {
 
 const store = new Map<number, PaperEntry>();
 
+/**
+ * ItemIDs for which the user explicitly opened MinerU (right-click menu).
+ * The sidebar tab is only shown while the item is in this set — not for every
+ * PDF the user opens in the reader.
+ */
+const activatedItemIDs = new Set<number>();
+
 export function setPaperEntry(itemID: number, entry: PaperEntry): void {
   store.set(itemID, entry);
 }
@@ -36,4 +43,19 @@ export function hasPaperEntry(itemID: number): boolean {
 
 export function deletePaperEntry(itemID: number): void {
   store.delete(itemID);
+}
+
+/** Mark that the user invoked MinerU for this attachment (menu / reprocess). */
+export function activateMinerUPanel(itemID: number): void {
+  activatedItemIDs.add(itemID);
+}
+
+/** Whether the MinerU sidebar tab should be visible for this attachment. */
+export function isMinerUPanelActivated(itemID: number): boolean {
+  return activatedItemIDs.has(itemID);
+}
+
+/** Clear activation when the reader tab is closed. */
+export function deactivateMinerUPanel(itemID: number): void {
+  activatedItemIDs.delete(itemID);
 }

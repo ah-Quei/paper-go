@@ -190,6 +190,14 @@ async function removeDir(path: string): Promise<void> {
   }
 }
 
+/** Wipe the on-disk MinerU cache for a PDF (force re-parse). */
+export async function clearExtractCache(pdfPath: string): Promise<void> {
+  const hash = await pdfHash(pdfPath);
+  const cacheDir = PathUtils.join(getCacheRoot(), hash);
+  ztoolkit.log("[MinerU] clearExtractCache:", cacheDir);
+  await removeDir(cacheDir);
+}
+
 export async function extractAndCache(
   pdfPath: string,
   zipUrl: string,

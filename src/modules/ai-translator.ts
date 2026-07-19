@@ -200,7 +200,9 @@ function formatBlocksForAI(blocks: TranslationBlock[]): string {
         return `<block id="${block.id}" type="${block.type}" skip="true">\n${block.content}\n</block>`;
       }
 
-      const contextStr = block.context ? `\n<!-- ${block.context} -->` : "";
+      const contextStr = block.context
+        ? `\n<!-- META: ${block.context}。仅供模型理解本块角色，禁止写入译文 -->`
+        : "";
       return `<block id="${block.id}" type="${block.type}">${contextStr}\n${block.content}\n</block>`;
     })
     .join("\n\n");
@@ -219,7 +221,8 @@ function parseTranslatedBlocks(
 
   while ((match = regex.exec(response)) !== null) {
     const id = parseInt(match[1]);
-    const content = match[2].trim();
+    // Drop model-facing <!-- META: ... --> if the model echoes them.
+    const content = match[2].replace(/<!--[\s\S]*?-->/g, "").trim();
     result.set(id, content);
   }
 
