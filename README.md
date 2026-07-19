@@ -52,6 +52,11 @@ npm start        # zotero-plugin serve — hot-reload into a Zotero dev profile
 
 Requires Zotero 7+ (Firefox 115 ESR engine).
 
+## Contributing
+
+- [docs/architecture.md](docs/architecture.md) — system design, module map, messages
+- [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) — setup, PR expectations, coding rules
+
 ## How it works
 
 ```
@@ -85,10 +90,14 @@ Zotero item (PDF attachment)
 │   ├── bootstrap.js
 │   ├── prefs.js
 │   ├── content/
-│   │   ├── reader-panel.html/js/css   # sidenav: content + AI translation
+│   │   ├── reader-panel.html/css      # sidenav shell
+│   │   ├── panel/                     # sidenav scripts (shared/theme/render/host/translate/main)
 │   │   ├── preferences.xhtml
 │   │   ├── lib/                       # KaTeX, highlight.js, DOMPurify
 │   │   └── icons/
+├── docs/
+│   ├── architecture.md
+│   └── CONTRIBUTING.md
 │   └── locale/{en-US,zh-CN}/
 ├── src/
 │   ├── index.ts / addon.ts / hooks.ts

@@ -11,8 +11,17 @@
     <script defer src="lib/katex/katex.min.js"></script>
     <script defer src="lib/katex/auto-render.min.js"></script>
     <!-- highlight.js for code syntax colors -->
-    <link rel="stylesheet" href="lib/highlight/github.min.css" id="hljs-theme-light" />
-    <link rel="stylesheet" href="lib/highlight/github-dark.min.css" id="hljs-theme-dark" disabled />
+    <link
+      rel="stylesheet"
+      href="lib/highlight/github.min.css"
+      id="hljs-theme-light"
+    />
+    <link
+      rel="stylesheet"
+      href="lib/highlight/github-dark.min.css"
+      id="hljs-theme-dark"
+      disabled
+    />
     <script defer src="lib/highlight/highlight.min.js"></script>
     <!-- DOMPurify (bundled) -->
     <script defer src="lib/purify.min.js"></script>
@@ -22,22 +31,52 @@
       <div class="panel-title" id="paperTitle">Loading…</div>
       <div class="panel-tools">
         <button class="tool-btn" id="translateBtn" title="AI翻译">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12.87 15.07l-2.54-2.51.03-.03A17.52 17.52 0 0014.07 6H17V4h-7V2H8v2H1v1.99h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z" />
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+          >
+            <path
+              d="M12.87 15.07l-2.54-2.51.03-.03A17.52 17.52 0 0014.07 6H17V4h-7V2H8v2H1v1.99h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z"
+            />
           </svg>
         </button>
-        <button class="tool-btn" id="toggleBtn" title="切换原文/译文" style="display: none">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-9L21 12m0 0l-4.5 4.5M21 12H7.5" />
+        <button
+          class="tool-btn"
+          id="toggleBtn"
+          title="切换原文/译文"
+          style="display: none"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+          >
+            <path
+              d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-9L21 12m0 0l-4.5 4.5M21 12H7.5"
+            />
           </svg>
         </button>
         <button class="tool-btn" id="reprocessBtn" title="重新用 MinerU 处理">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+          >
             <path d="M23 4v6h-6M1 20v-6h6" />
-            <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15" />
+            <path
+              d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"
+            />
           </svg>
         </button>
-        <span class="translation-status" id="translationStatus" style="display: none"></span>
+        <span
+          class="translation-status"
+          id="translationStatus"
+          style="display: none"
+        ></span>
       </div>
     </header>
 
@@ -45,11 +84,27 @@
       <div class="content-body" id="contentBody"></div>
     </div>
 
-    <div class="translation-progress" id="translationProgress" style="display: none">
-      <div class="progress-bar"><div class="progress-fill" id="progressBar"></div></div>
+    <div
+      class="translation-progress"
+      id="translationProgress"
+      style="display: none"
+    >
+      <div class="progress-bar">
+        <div class="progress-fill" id="progressBar"></div>
+      </div>
       <div class="progress-text" id="progressText"></div>
     </div>
 
-    <script src="reader-panel.js"></script>
+    <!--
+      Panel scripts share one global scope (classic scripts, not ES modules)
+      so they can talk to chrome:// injection of PAPER_DATA. Load order matters.
+      See docs/architecture.md.
+    -->
+    <script src="panel/shared.js"></script>
+    <script src="panel/theme.js"></script>
+    <script src="panel/render.js"></script>
+    <script src="panel/host.js"></script>
+    <script src="panel/translate.js"></script>
+    <script src="panel/main.js"></script>
   </body>
 </html>

@@ -1,20 +1,20 @@
 import zotero from "@zotero-plugin/eslint-config";
 
 export default zotero({
-  // viewer.js is a hand-written browser script that runs in a chrome://
-  // iframe. It uses browser globals (window, document, fetch, ...) and
-  // Zotero chrome globals (IOUtils, pdfjsLib, ...) that ESLint can't see.
-  // Relax the rules that produce false positives for this file only.
+  // Panel scripts are classic browser scripts in a chrome:// iframe. They
+  // share one global scope across panel/*.js (state, setHTML, postToHost, …)
+  // and use browser APIs ESLint cannot resolve as modules. Relax no-undef /
+  // unused-vars false positives for this tree only.
   overrides: [
     {
-      files: ["addon/content/viewer.js"],
+      files: ["addon/content/panel/**/*.js"],
       rules: {
+        // Cross-file globals (shared → render → host → translate → main).
         "no-undef": "off",
+        "no-unused-vars": "off",
+        "no-useless-assignment": "off",
         "no-empty": ["error", { allowEmptyCatch: true }],
-        "no-unused-vars": [
-          "error",
-          { vars: "all", args: "none", caughtErrors: "none" },
-        ],
+        "no-cond-assign": "off",
       },
     },
   ],

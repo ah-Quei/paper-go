@@ -120,12 +120,47 @@ function captionHtml(caps: string[] | undefined | null): string {
     .join("");
 }
 
+/**
+ * Detect a markdown-style list item (MinerU often emits each bullet as its own
+ * text block, e.g. "\\- item…" which becomes "- item…" after escape stripping).
+ */
+function matchListItem(text: string): {
+  kind: "ul" | "ol";
+  body: string;
+  start?: number;
+} | null {
+  const t = String(text || "").trim();
+  if (!t) return null;
+  // Unordered: - * • – — －
+  const ul = t.match(/^[-*•–—－]\s+(.+)$/s);
+  if (ul) return { kind: "ul", body: ul[1].trim() };
+  // Ordered: 1. item / 2) item
+  const ol = t.match(/^(\d{1,3})[.)]\s+(.+)$/s);
+  if (ol) {
+    return { kind: "ol", body: ol[2].trim(), start: safeInt(ol[1], 1) };
+  }
+  return null;
+}
+
 function renderBlock(b: any, dataDir: string): string {
   const t: string | undefined = b.type;
 
   if (t === "text") {
     const level = safeInt(b.text_level, 0);
-    const inner = sanitizeText(b.text);
+    const raw = String(b.text || "");
+    // Strip md escapes before list detection so "\\- item" matches.
+    const forList = raw.replace(/\\([_`*#[\]()~|\\>\-+.!{}])/g, "$1");
+    const list = !level ? matchListItem(forList) : null;
+    if (list) {
+      const body = sanitizeText(list.body);
+      if (list.kind === "ol") {
+        const start =
+          list.start && list.start !== 1 ? ` start='${list.start}'` : "";
+        return `<ol class='md-list'${start}><li>${body}</li></ol>`;
+      }
+      return `<ul class='md-list'><li>${body}</li></ul>`;
+    }
+    const inner = sanitizeText(raw);
     if (level) {
       const clampedLevel = Math.max(1, Math.min(6, level));
       return `<h${clampedLevel}>${inner}</h${clampedLevel}>`;

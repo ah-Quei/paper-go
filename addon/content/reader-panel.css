@@ -141,6 +141,22 @@ body {
   font-size: 15px;
   margin: 18px 0 6px;
 }
+/* MinerU emits each bullet as its own block → each is a one-item list.
+   Collapse adjacent lists so they read as one continuous ul/ol. */
+.content-body ul.md-list,
+.content-body ol.md-list {
+  margin: 0.15em 0;
+  padding-left: 1.4em;
+}
+.content-body ul.md-list + ul.md-list,
+.content-body ol.md-list + ol.md-list {
+  margin-top: 0;
+}
+.content-body .md-list li {
+  margin: 0.2em 0;
+  line-height: 1.55;
+}
+
 .content-body p {
   margin: 0 0 12px;
 }
