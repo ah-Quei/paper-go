@@ -1,0 +1,15 @@
+{
+  "mineruToken": "在 mineru.net → User Center → API Token 获取，粘贴到这里",
+  "mineruModelVersion": "vlm",
+  "mineruLanguage": "ch",
+  "mineruOcr": false,
+  "mineruTable": true,
+  "mineruFormula": true,
+
+  "aiBaseUrl": "https://api.deepseek.com/v1",
+  "aiApiKey": "",
+  "aiModelId": "deepseek-chat",
+  "aiMaxTokens": 16384,
+  "aiTemperature": 0.3,
+  "aiTranslationPrompt": "（留空则用内置默认提示词；也可以在网页设置里改）"
+}

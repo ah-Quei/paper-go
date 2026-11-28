@@ -1,0 +1,579 @@
+/* PaperGo 阅读台 —— Web 端自己的样式。
+   设计令牌沿用 app.css（墨色 / 纸面 / 衬线标题 / 等宽元信息），
+   这里只负责阅读页的三档布局：桌面双栏可拖、平板各半、手机单栏分段。 */
+
+.pg-root {
+  --pg-c-title: #1d4e7a;
+  --pg-c-text: #4a55a8;
+  --pg-c-image: #7b3f9e;
+  --pg-c-chart: #a33b57;
+  --pg-c-table: #a65a12;
+  --pg-c-code: #0f6d67;
+  --pg-c-meta: #66717d;
+  --pg-code-bg: #f7f8f9;
+
+  display: flex;
+  height: 100dvh;
+  min-height: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  overflow: hidden;
+}
+
+.pg-root *,
+.pg-root *::before,
+.pg-root *::after {
+  box-sizing: border-box;
+}
+
+.pg-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+}
+
+/* ---------- 顶栏 ---------- */
+
+.pg-topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  height: 54px;
+  padding: 0 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule);
+}
+
+.pg-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pg-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-sm);
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--ink);
+}
+
+.pg-title {
+  overflow: hidden;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pg-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.pg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+.pg-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.pg-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.pg-back {
+  width: 30px;
+  padding: 0;
+}
+
+.pg-zoom {
+  min-width: 46px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 手机分段 ---------- */
+
+.pg-switch {
+  display: none;
+  flex: 0 0 auto;
+  margin: 10px 14px 0;
+  overflow: hidden;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.pg-switch button {
+  flex: 1 1 0;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+.pg-switch button + button {
+  border-left: 1px solid var(--rule);
+}
+.pg-switch button[aria-pressed="true"] {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+.pg-switch button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* ---------- 工作区 ---------- */
+
+.pg-workspace {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.pg-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pg-pdf-pane {
+  position: relative;
+  flex: 0 0 58%;
+  background: var(--pdf-bg);
+}
+
+.pg-content-pane {
+  flex: 1 1 auto;
+  background: var(--surface);
+  border-left: 1px solid var(--rule);
+}
+
+.pg-splitter {
+  position: relative;
+  flex: 0 0 6px;
+  background: var(--surface);
+  cursor: col-resize;
+  touch-action: none;
+}
+.pg-splitter::after {
+  content: "";
+  position: absolute;
+  inset: 0 2px;
+  background: var(--rule);
+  transition: background var(--dur) var(--ease);
+}
+.pg-splitter:hover::after,
+.pg-splitter.dragging::after {
+  background: var(--accent);
+}
+.pg-splitter:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* ---------- PDF ---------- */
+
+.pg-pdf-scroll {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 18px 20px 48px;
+}
+
+.pg-pdf-status {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(20, 26, 32, 0.82);
+  color: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.pg-page {
+  position: relative;
+  flex: 0 0 auto;
+  border: 1px solid rgba(20, 26, 32, 0.08);
+  background: #fff;
+}
+.pg-page canvas {
+  display: block;
+}
+.pg-page-badge {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  padding: 1px 6px;
+  border-radius: 2px;
+  background: rgba(20, 26, 32, 0.55);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease);
+}
+.pg-page:hover .pg-page-badge {
+  opacity: 1;
+}
+
+.pg-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.pg-box {
+  position: absolute;
+  border: 1px solid transparent;
+  border-radius: 1px;
+  background: transparent;
+  opacity: 0;
+  pointer-events: auto;
+  cursor: pointer;
+  transition:
+    opacity 0.12s,
+    background 0.12s,
+    border-color 0.12s;
+}
+.pg-pdf-pane.show-boxes .pg-box {
+  border-color: color-mix(in srgb, var(--pg-c-meta) 45%, transparent);
+  opacity: 0.85;
+}
+.pg-box.active,
+.pg-pdf-pane.show-boxes .pg-box.active {
+  background: color-mix(in srgb, var(--pg-c-meta) 18%, transparent);
+  border-color: var(--pg-c-meta);
+  opacity: 1;
+  z-index: 3;
+}
+.pg-box.pinned,
+.pg-pdf-pane.show-boxes .pg-box.pinned {
+  background: color-mix(in srgb, var(--pg-c-meta) 26%, transparent);
+  border-color: var(--pg-c-meta);
+  opacity: 1;
+  z-index: 4;
+}
+.pg-box.merge-partner,
+.pg-pdf-pane.show-boxes .pg-box.merge-partner {
+  background: color-mix(in srgb, var(--pg-c-meta) 14%, transparent);
+  border-color: color-mix(in srgb, var(--pg-c-meta) 70%, transparent);
+  opacity: 1;
+  z-index: 2;
+}
+.pg-box[data-type="title"] {
+  --pg-c-meta: var(--pg-c-title);
+}
+.pg-box[data-type="text"] {
+  --pg-c-meta: var(--pg-c-text);
+}
+.pg-box[data-type="image"] {
+  --pg-c-meta: var(--pg-c-image);
+}
+.pg-box[data-type="chart"] {
+  --pg-c-meta: var(--pg-c-chart);
+}
+.pg-box[data-type="table"] {
+  --pg-c-meta: var(--pg-c-table);
+}
+.pg-box[data-type="code"] {
+  --pg-c-meta: var(--pg-c-code);
+}
+
+/* ---------- 正文 ---------- */
+
+.pg-content-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 22px 24px 72px;
+}
+
+.pg-content-body {
+  max-width: none;
+  font-size: 16px;
+  line-height: 1.78;
+  color: var(--ink);
+}
+
+.pg-block {
+  position: relative;
+  margin: 0 -6px;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  transition:
+    background 0.12s,
+    box-shadow 0.12s;
+}
+.pg-block:hover {
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+.pg-block.merge-partner {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.pg-block.active {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.pg-block.pinned {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.pg-block p {
+  margin: 0 0 10px;
+}
+.pg-block[data-type="title"] h1,
+.pg-block[data-type="title"] h2 {
+  margin: 10px 0 12px;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+.pg-block h2 {
+  margin: 22px 0 8px;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+}
+.pg-block h3 {
+  margin: 18px 0 6px;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.pg-block ul.md-list,
+.pg-block ol.md-list {
+  margin: 2px 0 10px;
+  padding-left: 1.4em;
+}
+.pg-block ul.md-list + ul.md-list {
+  margin-top: 0;
+}
+
+.pg-block[data-type="ref_text"] {
+  font-family: var(--font-display);
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+
+.pg-block figure.fig {
+  margin: 14px 0;
+}
+.pg-block .fig-media {
+  display: flex;
+  justify-content: center;
+}
+.pg-block .fig-media img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+}
+.pg-block figcaption {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  text-align: center;
+}
+
+.pg-block .table-wrap {
+  overflow-x: auto;
+}
+.pg-block table {
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.pg-block table th,
+.pg-block table td {
+  border: 1px solid var(--rule-strong);
+  padding: 4px 8px;
+}
+.pg-block table th {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  font-weight: 600;
+}
+
+.pg-block pre {
+  overflow-x: auto;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--pg-code-bg);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.pg-block pre code {
+  padding: 0;
+  background: none;
+  font-family: var(--font-mono);
+}
+.pg-block :not(pre) > code {
+  padding: 1px 4px;
+  border-radius: 2px;
+  background: var(--pg-code-bg);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+.pg-block .equation {
+  overflow-x: auto;
+  padding: 6px 0;
+}
+.pg-block .katex-display {
+  margin: 0.4em 0;
+}
+
+/* ---------- 平板：各半，不可拖 ---------- */
+
+@media (max-width: 1023px) {
+  .pg-splitter {
+    display: none;
+  }
+  .pg-pdf-pane {
+    flex: 0 0 50%;
+  }
+}
+
+/* ---------- 手机：单栏 + 分段 ---------- */
+
+@media (max-width: 639px) {
+  .pg-switch {
+    display: flex;
+  }
+  .pg-zoombtn,
+  .pg-zoom {
+    display: none;
+  }
+  .pg-topbar {
+    height: 52px;
+    padding: 0 10px;
+  }
+  .pg-back {
+    width: 40px;
+    height: 40px;
+    margin-left: -4px;
+  }
+  .pg-title {
+    font-size: 14px;
+  }
+  .pg-splitter {
+    display: none;
+  }
+  .pg-pane {
+    display: none;
+    flex: 1 1 auto;
+  }
+  .pg-root[data-pane="text"] .pg-content-pane {
+    display: flex;
+  }
+  .pg-root[data-pane="pdf"] .pg-pdf-pane {
+    display: flex;
+  }
+  .pg-content-pane {
+    border-left: 0;
+  }
+  .pg-content-scroll {
+    padding: 16px 16px 64px;
+  }
+  .pg-pdf-scroll {
+    gap: 12px;
+    padding: 10px 12px 32px;
+  }
+  .pg-block[data-type="title"] h1,
+  .pg-block[data-type="title"] h2 {
+    font-size: 20px;
+  }
+  .pg-block h2 {
+    font-size: 18px;
+  }
+}
+
+/* ---------- 暗色：令牌跟随系统，纸面仍是白的 ---------- */
+
+@media (prefers-color-scheme: dark) {
+  .pg-root {
+    --pg-code-bg: #1a2027;
+  }
+  .pg-block:hover {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  .pg-page {
+    border-color: rgba(255, 255, 255, 0.08);
+  }
+  .pg-splitter {
+    background: var(--surface);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pg-root *,
+  .pg-root *::before,
+  .pg-root *::after {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+  }
+}
