@@ -194,19 +194,40 @@ export class Viewer {
 
   /** Single-column phones switch panes from the segment above the workspace. */
   private setPane(pane: Pane) {
-    this.root.dataset.pane = pane;
+    if (this.root.dataset.pane !== pane) {
+      // display:none resets a pane's scroll offset in Chrome and Safari, so
+      // read both offsets first and put them back after the switch.
+      const content = this.root.querySelector(
+        "#pgContentScroll",
+      ) as HTMLElement | null;
+      const pdf = this.root.querySelector(
+        "#pgPdfScroll",
+      ) as HTMLElement | null;
+      const textOffset = content?.scrollTop ?? 0;
+      const pdfOffset = pdf?.scrollTop ?? 0;
+
+      this.root.dataset.pane = pane;
+      for (const btn of this.root.querySelectorAll<HTMLButtonElement>(
+        "[data-pane-btn]",
+      )) {
+        btn.setAttribute(
+          "aria-pressed",
+          String(btn.dataset.paneBtn === pane),
+        );
+      }
+
+      requestAnimationFrame(() => {
+        if (pane === "pdf" && this.fitMode) this.fitWidth();
+        if (content && textOffset) content.scrollTop = textOffset;
+        if (pdf && pdfOffset) pdf.scrollTop = pdfOffset;
+      });
+      return;
+    }
+
     for (const btn of this.root.querySelectorAll<HTMLButtonElement>(
       "[data-pane-btn]",
     )) {
-      btn.setAttribute(
-        "aria-pressed",
-        String(btn.dataset.paneBtn === pane),
-      );
-    }
-    if (pane === "pdf") {
-      requestAnimationFrame(() => {
-        if (this.fitMode) this.fitWidth();
-      });
+      btn.setAttribute("aria-pressed", String(btn.dataset.paneBtn === pane));
     }
   }
 
@@ -588,11 +609,11 @@ export class Viewer {
       if (page != null)
         this.pages[page]?.el.scrollIntoView({
           block: "start",
-          behavior: "instant" as any,
+          behavior: "auto",
         });
       return;
     }
-    box.scrollIntoView({ block: "center", behavior: "instant" as any });
+    box.scrollIntoView({ block: "center", behavior: "auto" });
   }
 
   private scrollPanelToBlock(id: number) {

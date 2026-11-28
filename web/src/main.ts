@@ -313,6 +313,20 @@ interface ReaderState {
 
 let readerState: ReaderState | null = null;
 
+/** Safari only shipped Compression Streams in 16.4, and older engines also
+ *  miss the deflate-raw format — test both so the reader can explain the
+ *  failure instead of surfacing a raw TypeError. */
+function canUnzipInBrowser(): boolean {
+  if (typeof DecompressionStream === "undefined") return false;
+  try {
+    // Constructing validates both the API and the format; nothing to read.
+    void new DecompressionStream("deflate-raw");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function renderReader(id: string): Promise<void> {
   document.title = "打开中…";
   app.innerHTML = "";
@@ -331,6 +345,10 @@ async function renderReader(id: string): Promise<void> {
 
     progress.set("下载解析结果", 30);
     const zip = await api.downloadResultZip(id);
+    if (!canUnzipInBrowser())
+      throw new Error(
+        "这个浏览器不支持 deflate-raw 解压，打不开解析结果：请升级 Safari（16.4 及以上）或使用最新版 Chrome",
+      );
     progress.set("构建阅读视图", 80);
     const { data, pdfBytes } = await assemblePaper(zip, {});
     progress.close();

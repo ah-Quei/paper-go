@@ -13,6 +13,7 @@
   --pg-code-bg: #f7f8f9;
 
   display: flex;
+  height: 100vh;
   height: 100dvh;
   min-height: 0;
   background: var(--canvas);
@@ -104,6 +105,10 @@
   font-size: 13px;
   line-height: 1;
   cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
   transition:
     background var(--dur) var(--ease),
     border-color var(--dur) var(--ease),
@@ -153,6 +158,10 @@
   font-size: 13.5px;
   font-weight: 500;
   cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
   transition:
     background var(--dur) var(--ease),
     color var(--dur) var(--ease);
@@ -203,6 +212,8 @@
   background: var(--surface);
   cursor: col-resize;
   touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .pg-splitter::after {
   content: "";
@@ -229,6 +240,7 @@
   gap: 16px;
   flex: 1 1 auto;
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 18px 20px 48px;
 }
 
@@ -292,11 +304,13 @@
     border-color 0.12s;
 }
 .pg-pdf-pane.show-boxes .pg-box {
+  border-color: rgba(102, 113, 125, 0.45);
   border-color: color-mix(in srgb, var(--pg-c-meta) 45%, transparent);
   opacity: 0.85;
 }
 .pg-box.active,
 .pg-pdf-pane.show-boxes .pg-box.active {
+  background: rgba(102, 113, 125, 0.18);
   background: color-mix(in srgb, var(--pg-c-meta) 18%, transparent);
   border-color: var(--pg-c-meta);
   opacity: 1;
@@ -304,6 +318,7 @@
 }
 .pg-box.pinned,
 .pg-pdf-pane.show-boxes .pg-box.pinned {
+  background: rgba(102, 113, 125, 0.26);
   background: color-mix(in srgb, var(--pg-c-meta) 26%, transparent);
   border-color: var(--pg-c-meta);
   opacity: 1;
@@ -311,7 +326,9 @@
 }
 .pg-box.merge-partner,
 .pg-pdf-pane.show-boxes .pg-box.merge-partner {
+  background: rgba(102, 113, 125, 0.14);
   background: color-mix(in srgb, var(--pg-c-meta) 14%, transparent);
+  border-color: rgba(102, 113, 125, 0.7);
   border-color: color-mix(in srgb, var(--pg-c-meta) 70%, transparent);
   opacity: 1;
   z-index: 2;
@@ -340,6 +357,7 @@
 .pg-content-scroll {
   flex: 1 1 auto;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 22px 24px 72px;
 }
 
@@ -348,6 +366,8 @@
   font-size: 16px;
   line-height: 1.78;
   color: var(--ink);
+  /* Long DOIs / URLs in references must not push the pane sideways. */
+  overflow-wrap: break-word;
 }
 
 .pg-block {
@@ -361,16 +381,20 @@
     box-shadow 0.12s;
 }
 .pg-block:hover {
+  background: rgba(29, 78, 122, 0.04);
   background: color-mix(in srgb, var(--accent) 4%, transparent);
 }
 .pg-block.merge-partner {
+  background: rgba(29, 78, 122, 0.05);
   background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 .pg-block.active {
+  background: rgba(29, 78, 122, 0.09);
   background: color-mix(in srgb, var(--accent) 9%, transparent);
   box-shadow: inset 2px 0 0 var(--accent);
 }
 .pg-block.pinned {
+  background: rgba(29, 78, 122, 0.13);
   background: color-mix(in srgb, var(--accent) 13%, transparent);
   box-shadow: inset 2px 0 0 var(--accent);
 }
@@ -452,6 +476,7 @@
   padding: 4px 8px;
 }
 .pg-block table th {
+  background: rgba(29, 78, 122, 0.05);
   background: color-mix(in srgb, var(--accent) 5%, transparent);
   font-weight: 600;
 }
@@ -559,6 +584,7 @@
     --pg-code-bg: #1a2027;
   }
   .pg-block:hover {
+    background: rgba(143, 180, 224, 0.1);
     background: color-mix(in srgb, var(--accent) 10%, transparent);
   }
   .pg-page {
