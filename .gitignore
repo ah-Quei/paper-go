@@ -5,6 +5,24 @@
 # screenshots / debug images
 *.png
 
+# userscript: generated bundles, downloaded libs, demo fixtures
+userscript/build/
+userscript/vendor/
+userscript/demo/data.json
+
+# web service: build output, runtime data (papers + jobs), local config with keys
+web/dist/
+web/data/
+web/config.json
+web/test/tmp/
+
+# local secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
 # OS / editor clutter
 .DS_Store
 Thumbs.db

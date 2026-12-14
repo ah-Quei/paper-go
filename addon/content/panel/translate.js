@@ -21,7 +21,26 @@ function getAIConfig() {
     userPromptFrame: config.userPromptFrame || "",
     retryCount: parseInt(config.retryCount, 10) || 3,
     temperature: parseFloat(config.temperature) || 0.3,
+    thinkingEnabled: !!config.thinkingEnabled,
+    thinkingLevel: config.thinkingLevel || "medium",
   };
+}
+
+/** Mirror chrome applyThinkingToChatBody for panel-side fetch. */
+function applyThinkingToChatBody(body, thinkingLevel, thinkingEnabled) {
+  if (thinkingEnabled !== true) return;
+  const level = String(thinkingLevel || "")
+    .trim()
+    .toLowerCase();
+  if (!level || level === "off" || level === "none" || level === "disabled") {
+    return;
+  }
+  if (/^\d+$/.test(level)) {
+    const budget = parseInt(level, 10);
+    if (budget > 0) body.thinking = { type: "enabled", budget_tokens: budget };
+    return;
+  }
+  body.reasoning_effort = level;
 }
 
 /* ---------- block extraction ---------- */
@@ -148,6 +167,12 @@ function extractTranslatableBlocks(contentList) {
           });
         break;
       }
+      // Standalone equations are already structured LaTeX. Keep the original
+      // formula HTML instead of sending raw LaTeX through the text translator.
+      case "equation":
+      case "interline_equation":
+      case "inline_equation":
+        break;
       default: {
         const text = extractTextFromHtml(html);
         if (text.trim())
@@ -240,13 +265,24 @@ function hashString(str) {
   return Math.abs(hash).toString(36);
 }
 
-function cacheMatches(cache, contentHash, modelId, prompt) {
+/**
+ * Whether a disk/memory cache can be *shown* for this paper.
+ *
+ * Only contentHash is required. Model / prompt are NOT required to match:
+ * changing Model ID or thinking settings must not hide an existing translation.
+ * (Those keys still matter when deciding to skip a paid re-translate.)
+ */
+function cacheMatchesForDisplay(cache, contentHash) {
   if (!cache || !cache.blocks || !cache.blocks.length) return false;
-  // Must match the exact paper content we would send to the model.
-  if (cache.contentHash && cache.contentHash !== contentHash) return false;
-  // Legacy caches (no contentHash): refuse — they can belong to another paper
-  // that was wrongly written into this folder (multi-session save bug).
+  // Legacy caches without contentHash: refuse (cross-paper contamination risk).
   if (!cache.contentHash) return false;
+  if (cache.contentHash !== contentHash) return false;
+  return true;
+}
+
+/** Same paper + same model + same user prompt → safe to skip re-billing. */
+function cacheMatchesForReuse(cache, contentHash, modelId, prompt) {
+  if (!cacheMatchesForDisplay(cache, contentHash)) return false;
   if (modelId && cache.modelId && cache.modelId !== modelId) return false;
   if (prompt) {
     const ph = hashString(prompt);
@@ -255,21 +291,43 @@ function cacheMatches(cache, contentHash, modelId, prompt) {
   return true;
 }
 
-async function getTranslationCache(contentHash, modelId, prompt) {
+async function getTranslationCache(contentHash, modelId, prompt, opts) {
+  const forDisplay = !opts || opts.forDisplay !== false;
   try {
-    const memKey = `${contentHash}_${modelId}_${hashString(prompt)}`;
+    const memKey = `${contentHash}_${modelId}_${hashString(prompt || "")}`;
     if (_translationCache.has(memKey)) return _translationCache.get(memKey);
+
+    // Any in-memory entry for this content (different model key) still OK to show.
+    if (forDisplay) {
+      for (const [k, v] of _translationCache.entries()) {
+        if (
+          k.startsWith(contentHash + "_") &&
+          cacheMatchesForDisplay(v, contentHash)
+        )
+          return v;
+      }
+    }
+
     const disk = state.data?.translationCache;
-    if (cacheMatches(disk, contentHash, modelId, prompt)) return disk;
+    if (forDisplay) {
+      if (cacheMatchesForDisplay(disk, contentHash)) return disk;
+    } else if (cacheMatchesForReuse(disk, contentHash, modelId, prompt)) {
+      return disk;
+    }
+
     if (disk?.blocks?.length) {
       console.warn(
-        "[Panel] ignoring translationCache: contentHash/model mismatch",
-        {
-          have: disk.contentHash,
-          want: contentHash?.slice?.(0, 24),
-          model: disk.modelId,
-          wantModel: modelId,
-        },
+        "[Panel] ignoring translationCache",
+        forDisplay
+          ? {
+              reason: "contentHash mismatch",
+              have: disk.contentHash?.slice?.(0, 24),
+            }
+          : {
+              reason: "reuse key mismatch",
+              model: disk.modelId,
+              wantModel: modelId,
+            },
       );
     }
   } catch {}
@@ -335,7 +393,7 @@ function bindTranslationControls() {
 async function checkAndLoadCachedTranslation() {
   try {
     const config = getAIConfig();
-    if (!config.apiKey) return;
+    // Showing an existing cache does not need API key (only re-translate does).
     const contentList = state.data.blocks || [];
     const filteredBlocks = filterEmptyBlocks(
       extractTranslatableBlocks(contentList),
@@ -346,6 +404,7 @@ async function checkAndLoadCachedTranslation() {
       contentHash,
       config.modelId,
       config.translationPrompt,
+      { forDisplay: true },
     );
     if (cached && cached.blocks && cached.blocks.length > 0) {
       // Keep originalId from cache; only attach current metadata by originalId.
@@ -356,7 +415,11 @@ async function checkAndLoadCachedTranslation() {
       translationState.translatedMarkdown = cached.translatedMarkdown;
       translationState.showOriginal = true;
       showToggleButton();
-      showToast("已找到翻译缓存，点击切换按钮查看译文", "info");
+      const modelNote =
+        cached.modelId && cached.modelId !== config.modelId
+          ? `（由 ${cached.modelId} 译出，当前模型 ${config.modelId}）`
+          : "";
+      showToast(`已找到翻译缓存${modelNote}，点击切换按钮查看译文`, "info");
     }
   } catch {}
 }
@@ -527,16 +590,26 @@ async function translateWithStreaming(
       "Content-Type": "application/json",
       Authorization: `Bearer ${config.apiKey}`,
     },
-    body: JSON.stringify({
-      model: config.modelId,
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
-      max_tokens: config.maxTokens,
-      temperature: config.temperature,
-      stream: true,
-    }),
+    body: JSON.stringify(
+      (() => {
+        const body = {
+          model: config.modelId,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+          max_tokens: config.maxTokens,
+          temperature: config.temperature,
+          stream: true,
+        };
+        applyThinkingToChatBody(
+          body,
+          config.thinkingLevel,
+          config.thinkingEnabled,
+        );
+        return body;
+      })(),
+    ),
   });
   if (!response.ok) {
     const errorText = await response.text();

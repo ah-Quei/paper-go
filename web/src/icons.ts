@@ -16,7 +16,11 @@ export type IconName =
   | "check"
   | "arrow-left"
   | "fit"
-  | "boxes";
+  | "boxes"
+  | "search"
+  | "focus"
+  | "chevron-up"
+  | "chevron-down";
 
 const GLYPHS: Record<IconName, string> = {
   upload:
@@ -52,6 +56,17 @@ const GLYPHS: Record<IconName, string> = {
     `<path d="M15 20h5v-5" />` +
     `<path d="M9 20H4v-5" />`,
   boxes: `<rect x="4" y="5" width="16" height="14" rx="1.5" stroke-dasharray="3 2" />`,
+  search:
+    `<circle cx="10.8" cy="10.8" r="6.3" />` +
+    `<path d="m15.6 15.6 4.2 4.2" />`,
+  focus:
+    `<path d="M8 4H4v4" />` +
+    `<path d="M16 4h4v4" />` +
+    `<path d="M20 16v4h-4" />` +
+    `<path d="M8 20H4v-4" />` +
+    `<circle cx="12" cy="12" r="3.2" />`,
+  "chevron-up": `<path d="m6.5 14.5 5.5-5.5 5.5 5.5" />`,
+  "chevron-down": `<path d="m6.5 9.5 5.5 5.5 5.5-5.5" />`,
 };
 
 /** `sm` sits in 13px labels, `xs` inside chips, default reads as body text. */

@@ -20,7 +20,7 @@
  * Only invoked from the extract pipeline — not on reader open.
  */
 
-import { getAIConfig } from "./ai-settings";
+import { applyThinkingToChatBody, getAIConfig } from "./ai-settings";
 import { ensureFencedCodeBody, normalizeLangId } from "./code-lang";
 
 const ORIG_DIR = ".mineru_orig";
@@ -626,7 +626,7 @@ async function callChat(
   if (!base) throw new Error("code-refine: aiBaseUrl is empty");
   if (!config.apiKey) throw new Error("code-refine: aiApiKey is empty");
   const url = `${base}/chat/completions`;
-  const body = {
+  const body: Record<string, unknown> = {
     model: config.modelId || "gpt-4o",
     messages: [
       { role: "system", content: systemPrompt },
@@ -635,8 +635,11 @@ async function callChat(
     temperature: Math.min(Number(config.temperature) || 0.3, 0.2),
     max_tokens: Number(config.maxTokens) || 16384,
   };
+  applyThinkingToChatBody(body, config.thinkingLevel, config.thinkingEnabled);
   ztoolkit.log(
     "[MinerU] code-refine API →", url, "model=", body.model,
+    "thinking=",
+    config.thinkingEnabled ? config.thinkingLevel || "medium" : "off",
   );
 
   // Prefer Zotero.HTTP in chrome (more reliable than fetch for some hosts).

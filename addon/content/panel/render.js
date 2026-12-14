@@ -569,20 +569,52 @@ function buildMergeIndex() {
 }
 
 function bindBlockEvents() {
+  const hoverOn = state.data?.blockHighlightEnabled !== false;
   state.blocks.forEach((rec) => {
     if (!rec.el) return;
-    rec.el.addEventListener("mouseenter", () => onBlockHover(rec.block.id));
-    rec.el.addEventListener("mouseleave", () => onBlockLeave());
+    if (hoverOn) {
+      rec.el.addEventListener("mouseenter", () => onBlockHover(rec.block.id));
+      rec.el.addEventListener("mouseleave", () => onBlockLeave());
+    }
     rec.el.addEventListener("click", (e) => {
       e.stopPropagation();
       onBlockClick(rec.block.id);
     });
   });
+  // Reflect mode on <body> so CSS can kill :hover highlight when disabled.
+  try {
+    document.body.classList.toggle("hover-highlight-off", !hoverOn);
+  } catch {
+    /* ignore */
+  }
 }
 
-/* Click a content block → pin selection, scroll self into view, mirror to PDF. */
+/* Click a content block → pin selection, scroll self into view, mirror to PDF.
+ * When hover-highlight is OFF, click only flashes briefly (no pin). */
 function onBlockClick(id) {
   const idNum = Number(id);
+  const hoverOn = state.data?.blockHighlightEnabled !== false;
+
+  if (!hoverOn) {
+    // Flash mode: highlight + mirror to PDF briefly, then clear BOTH sides.
+    if (state._flashTimer) {
+      clearTimeout(state._flashTimer);
+      state._flashTimer = null;
+    }
+    state.pinnedId = null;
+    setActiveClasses(idNum);
+    postToHost({
+      type: "panelFlashBlock",
+      blockId: idNum,
+      itemID: state.data?.itemID,
+    });
+    state._flashTimer = setTimeout(() => {
+      state._flashTimer = null;
+      setActiveClasses(null);
+    }, 600);
+    return;
+  }
+
   // Toggle pin: clicking already-pinned block unpins it.
   if (Number(state.pinnedId) === idNum) {
     state.pinnedId = null;

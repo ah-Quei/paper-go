@@ -17,8 +17,9 @@ import { assemblePaper, type PaperData } from "../../userscript/src/paper-data";
 import type { TranslatedBlock } from "../../userscript/src/translate";
 import * as api from "./api";
 import type { ServerSettings } from "./api";
+import type { TranslationJobState } from "../server/translation";
 import { icon } from "./icons";
-import { applyTranslation, runTranslation } from "./translate";
+import { applyTranslation, buildTranslationPayload } from "./translate";
 import { escapeHtml, fmtBytes, fmtDate, notify, showProgress } from "./ui";
 
 /* ---------------- shell ---------------- */
@@ -33,6 +34,12 @@ function cleanup(): void {
     clearInterval(homeTimer);
     homeTimer = 0;
   }
+  if (readerState?.translationPoll) {
+    clearInterval(readerState.translationPoll);
+    readerState.translationPoll = 0;
+  }
+  readerState?.viewer.destroy();
+  readerState = null;
   document.getElementById("pg-root")?.remove();
   document.querySelectorAll("dialog.settings").forEach((dlg) => dlg.remove());
 }
@@ -309,6 +316,10 @@ interface ReaderState {
   viewer: Viewer;
   translated: TranslatedBlock[] | null;
   showTranslation: boolean;
+  translating: boolean;
+  translationJob: TranslationJobState | null;
+  translationPoll: number;
+  repairing: boolean;
 }
 
 let readerState: ReaderState | null = null;
@@ -397,23 +408,93 @@ function mountReader(
     viewer,
     translated: null,
     showTranslation: false,
+    translating: false,
+    translationJob: null,
+    translationPoll: 0,
+    repairing: false,
   };
   document.title = data.title || "PaperGo";
 
   if (pdfBytes && pdfBytes.byteLength > 0) {
-    void viewer.loadPdf(pdfBytes).catch((e: Error) => {
-      notify(`PDF 加载失败：${e.message}`, "error");
-    });
+    void viewer
+      .loadPdf(pdfBytes)
+      .then(() => prepareReaderExtras(paperId, data, viewer, true))
+      .catch((e: Error) => {
+        notify(`PDF 加载失败：${e.message}`, "error");
+        void prepareReaderExtras(paperId, data, viewer, false);
+      });
   } else {
-    notify("解析结果里没有 PDF 文件", "error");
+    viewer.showPdfError("解析结果里没有 PDF 文件");
+    void prepareReaderExtras(paperId, data, viewer, false);
   }
+}
+
+/* ---------------- automatic vision proofreading ---------------- */
+
+async function prepareReaderExtras(
+  paperId: string,
+  data: PaperData,
+  viewer: Viewer,
+  hasPdf: boolean,
+): Promise<void> {
+  const st = readerState;
+  if (!st || st.paperId !== paperId) return;
+  try {
+    const repairs = await api.getRepairs(paperId);
+    for (const repair of repairs) viewer.applyRepair(repair);
+  } catch {
+    /* cached repairs are optional */
+  }
+  if (hasPdf) await autoRepair(paperId, viewer);
+  await resumeTranslation(paperId);
+}
+
+async function autoRepair(paperId: string, viewer: Viewer): Promise<void> {
+  const st = readerState;
+  if (!st || st.paperId !== paperId) return;
+  let settings: ServerSettings;
+  try {
+    settings = await api.getSettings();
+  } catch {
+    return;
+  }
+  if (!settings.aiApiKeySet) return;
+  const problems = viewer.findProblemBlocks().slice(0, 20);
+  if (!problems.length) return;
+
+  st.repairing = true;
+  let fixed = 0;
+  let lastError = "";
+  for (const problem of problems) {
+    if (readerState !== st) break;
+    try {
+      const image = await viewer.captureBlockImage(problem.id);
+      const repair = await api.repairBlock(paperId, {
+        blockId: problem.id,
+        kind: problem.kind,
+        original: problem.original,
+        image,
+      });
+      if (viewer.applyRepair(repair)) fixed++;
+    } catch (e) {
+      lastError = (e as Error).message || String(e);
+    }
+  }
+  if (readerState !== st) return;
+  st.repairing = false;
+  if (fixed) notify(`AI 校对完成：修复了 ${fixed} 个问题块`, "success");
+  else if (lastError) notify(`AI 校对未完成：${lastError}`, "error");
 }
 
 /* ---------------- translation ---------------- */
 
 async function handleTranslate(): Promise<void> {
   const st = readerState;
-  if (!st) return;
+  if (!st || st.translating) return;
+  if (st.repairing) {
+    notify("AI 正在后台校对解析结果，请稍候再翻译", "info");
+    return;
+  }
 
   if (st.translated?.length) {
     st.showTranslation = !st.showTranslation;
@@ -422,6 +503,7 @@ async function handleTranslate(): Promise<void> {
       st.data,
       st.showTranslation ? st.translated : null,
     );
+    st.viewer.setTranslationView(st.showTranslation);
     notify(st.showTranslation ? "已切换到译文" : "已切换到原文", "info");
     return;
   }
@@ -435,32 +517,104 @@ async function handleTranslate(): Promise<void> {
   }
   if (!settings.aiApiKeySet) {
     notify("请先在设置里填写 AI API Key", "error");
-    openSettings();
+    void openSettings();
     return;
   }
 
-  const progress = showProgress("翻译准备");
   try {
-    const result = await runTranslation({
-      paperId: st.paperId,
-      data: st.data,
-      settings,
-      onBlock: (done, total) => progress.set(`翻译 ${done}/${total}`),
+    const payload = buildTranslationPayload(st.paperId, st.data, settings);
+    const job = await api.startTranslation(st.paperId, payload);
+    if (readerState !== st) return;
+    st.translationJob = job;
+    st.translating = true;
+    st.viewer.setTranslating(true, "翻译已在后台开始", {
+      done: job.completedBlocks,
+      total: job.totalBlocks,
     });
-    st.translated = result.blocks;
-    st.showTranslation = true;
-    applyTranslation(st.viewer, st.data, result.blocks);
-    progress.close();
-    notify(
-      result.fromCache
-        ? "已载入服务器缓存的译文"
-        : "翻译完成（已缓存到服务器）",
-      "success",
-    );
+    notify("翻译已在后台开始，离开页面或刷新都不会中断", "info");
+    startTranslationPolling(st);
   } catch (e) {
-    progress.close();
-    notify(`翻译失败：${(e as Error).message}`, "error");
+    notify(`翻译启动失败：${(e as Error).message}`, "error");
   }
+}
+
+/** Reattach to a translation that survived navigation, refresh or a restart. */
+async function resumeTranslation(paperId: string): Promise<void> {
+  const st = readerState;
+  if (!st || st.paperId !== paperId) return;
+  try {
+    const job = await api.getTranslationJob(paperId);
+    if (!job) return;
+    const settings = await api.getSettings();
+    const payload = buildTranslationPayload(st.paperId, st.data, settings);
+    // Ignore translations produced by an older protocol/model/prompt.
+    if (job.key !== payload.cache.key) return;
+    st.translationJob = job;
+    if (job.status === "queued" || job.status === "running") {
+      st.translating = true;
+      startTranslationPolling(st);
+      return;
+    }
+    if (job.status === "done") {
+      const record = await api.getTranslation(paperId);
+      if (Array.isArray(record?.blocks) && record.blocks.length) {
+        st.translated = record.blocks as TranslatedBlock[];
+        st.showTranslation = true;
+        applyTranslation(st.viewer, st.data, st.translated);
+        st.viewer.setTranslationView(true);
+        notify("已接续服务器上的后台翻译结果", "success");
+      }
+    }
+  } catch {
+    /* A transient status error should not block reading. */
+  }
+}
+
+function startTranslationPolling(st: ReaderState): void {
+  if (st.translationPoll) clearInterval(st.translationPoll);
+  const tick = async () => {
+    if (readerState !== st) return;
+    try {
+      const job = await api.getTranslationJob(st.paperId);
+      if (!job || readerState !== st) return;
+      st.translationJob = job;
+      if (job.status === "queued" || job.status === "running") {
+        st.translating = true;
+        const seconds = Math.max(
+          1,
+          Math.round((Date.now() - job.createdAt) / 1000),
+        );
+        st.viewer.setTranslating(
+          true,
+          `后台翻译 ${job.completedBlocks}/${job.totalBlocks} · 已用 ${seconds}s`,
+          { done: job.completedBlocks, total: job.totalBlocks },
+        );
+        return;
+      }
+      if (st.translationPoll) {
+        clearInterval(st.translationPoll);
+        st.translationPoll = 0;
+      }
+      st.translating = false;
+      if (job.status === "done") {
+        const record = await api.getTranslation(st.paperId);
+        if (Array.isArray(record?.blocks) && record.blocks.length) {
+          st.translated = record.blocks as TranslatedBlock[];
+          st.showTranslation = true;
+          applyTranslation(st.viewer, st.data, st.translated);
+          st.viewer.setTranslationView(true);
+          notify("后台翻译完成，已切换到译文", "success");
+        }
+      } else {
+        st.viewer.setTranslationView(false);
+        notify(`后台翻译失败：${job.error || "未知错误"}`, "error");
+      }
+    } catch {
+      /* Keep polling; the server may just be between writes. */
+    }
+  };
+  st.translationPoll = window.setInterval(() => void tick(), 1000);
+  void tick();
 }
 
 /* ---------------- settings dialog ---------------- */
@@ -483,8 +637,12 @@ function settingsTemplate(s: ServerSettings): string {
         <div class="field">
           <label for="set-mineru-token">API Token${s.mineruTokenSet ? secretTag(s.mineruToken) : ""}</label>
           <input id="set-mineru-token" type="password" name="mineruToken" autocomplete="off" spellcheck="false"
-            placeholder="${s.mineruTokenSet ? "留空表示不修改" : "粘贴 mineru.net 的 API Token"}" />
-          <p class="field-hint">在 mineru.net → User Center → API Token 获取；已保存的值不会回显。</p>
+            placeholder="${s.mineruTokenSet ? "留空表示不修改" : "粘贴 MinerU 的 API Token"}" />
+          <div class="field-links">
+            <a class="field-link" href="https://mineru.net/apiManage/token" target="_blank" rel="noopener noreferrer">打开 MinerU 获取 Token ↗</a>
+            <a class="field-link field-link-muted" href="https://mineru.net/apiManage/docs" target="_blank" rel="noopener noreferrer">API 文档</a>
+          </div>
+          <p class="field-hint">登录后创建并复制 Token；保存在服务器，浏览器不接触密钥。</p>
         </div>
 
         <div class="field">
@@ -505,23 +663,42 @@ function settingsTemplate(s: ServerSettings): string {
       <section class="settings-group">
         <h4 class="group-label">翻译 · AI</h4>
         <div class="field">
+          <label for="set-ai-provider">服务商</label>
+          <select id="set-ai-provider" name="aiProvider">
+            <option value="deepseek">DeepSeek</option>
+            <option value="openai">OpenAI</option>
+            <option value="siliconflow">SiliconFlow</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="custom">自定义 OpenAI 兼容服务</option>
+          </select>
+        </div>
+        <div class="field">
           <label for="set-ai-base">Base URL</label>
           <input id="set-ai-base" type="text" name="aiBaseUrl" autocomplete="off" spellcheck="false" />
-          <p class="field-hint">OpenAI 兼容端点，例如 https://api.deepseek.com/v1</p>
+          <p class="field-hint" id="ai-base-hint">OpenAI 兼容端点，例如 https://api.deepseek.com/v1</p>
         </div>
 
         <div class="field">
           <label for="set-ai-key">API Key${s.aiApiKeySet ? secretTag(s.aiApiKey) : ""}</label>
           <input id="set-ai-key" type="password" name="aiApiKey" autocomplete="off" spellcheck="false"
             placeholder="${s.aiApiKeySet ? "留空表示不修改" : "sk-…"}" />
+          <div class="field-links">
+            <a class="field-link" id="ai-key-link" href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer">打开服务商获取 API Key ↗</a>
+          </div>
           <p class="field-hint">留空则阅读页的翻译按钮不可用。</p>
         </div>
 
-        <div class="field-row">
-          <div class="field">
+        <div class="field">
+          <div class="field-label-row">
             <label for="set-ai-model">模型</label>
-            <input id="set-ai-model" type="text" name="aiModelId" autocomplete="off" spellcheck="false" />
+            <button class="btn btn-quiet btn-small" id="btnFetchModels" type="button">获取模型</button>
           </div>
+          <select id="set-ai-model" name="aiModelId"></select>
+          <input id="set-ai-model-custom" type="text" name="aiModelCustom" autocomplete="off" spellcheck="false" placeholder="输入模型 ID，例如 deepseek-chat" hidden />
+          <p class="field-hint" id="model-hint">点击「获取模型」读取服务商可用模型；也可以选择「自定义模型」手动输入。</p>
+        </div>
+
+        <div class="field-row">
           <div class="field">
             <label for="set-ai-tokens">Max Tokens</label>
             <input id="set-ai-tokens" type="number" name="aiMaxTokens" min="1024" step="1024" />
@@ -544,6 +721,68 @@ function settingsTemplate(s: ServerSettings): string {
       <button class="btn btn-quiet" type="button" data-act="cancel">取消</button>
       <button class="btn btn-primary" type="button" data-act="save">保存</button>
     </footer>`;
+}
+
+const AI_PROVIDERS: Record<
+  string,
+  { baseUrl: string; keyUrl: string; hint: string }
+> = {
+  deepseek: {
+    baseUrl: "https://api.deepseek.com/v1",
+    keyUrl: "https://platform.deepseek.com/api_keys",
+    hint: "DeepSeek 的 OpenAI 兼容端点；模型通常为 deepseek-chat / deepseek-reasoner。",
+  },
+  openai: {
+    baseUrl: "https://api.openai.com/v1",
+    keyUrl: "https://platform.openai.com/api-keys",
+    hint: "OpenAI 官方端点；也可以填写其他 OpenAI 兼容服务地址。",
+  },
+  siliconflow: {
+    baseUrl: "https://api.siliconflow.cn/v1",
+    keyUrl: "https://cloud.siliconflow.cn/account/ak",
+    hint: "SiliconFlow 的 OpenAI 兼容端点，可用模型较多。",
+  },
+  openrouter: {
+    baseUrl: "https://openrouter.ai/api/v1",
+    keyUrl: "https://openrouter.ai/settings/keys",
+    hint: "OpenRouter 聚合端点；模型 ID 通常带服务商前缀。",
+  },
+  custom: {
+    baseUrl: "",
+    keyUrl: "",
+    hint: "自定义 OpenAI 兼容端点；Base URL 通常以 /v1 结尾。",
+  },
+};
+
+function providerForBase(baseUrl: string): string {
+  const normalized = baseUrl.trim().replace(/\/$/, "").toLowerCase();
+  return (
+    Object.entries(AI_PROVIDERS).find(
+      ([key, value]) =>
+        key !== "custom" && value.baseUrl.toLowerCase() === normalized,
+    )?.[0] || "custom"
+  );
+}
+
+function populateModelSelect(
+  select: HTMLSelectElement,
+  customInput: HTMLInputElement,
+  models: string[],
+  current: string,
+): void {
+  const values = [...new Set([current, ...models].filter(Boolean))].sort(
+    (a, b) => a.localeCompare(b),
+  );
+  select.innerHTML =
+    values
+      .map(
+        (model) =>
+          `<option value="${escapeHtml(model)}">${escapeHtml(model)}</option>`,
+      )
+      .join("") + `<option value="__custom__">自定义模型…</option>`;
+  select.value = values.includes(current) ? current : "__custom__";
+  customInput.hidden = select.value !== "__custom__";
+  if (select.value === "__custom__") customInput.value = current;
 }
 
 async function openSettings(): Promise<void> {
@@ -574,11 +813,77 @@ async function openSettings(): Promise<void> {
   get<HTMLInputElement>("mineruTable").checked = s.mineruTable;
   get<HTMLInputElement>("mineruFormula").checked = s.mineruFormula;
   get<HTMLInputElement>("aiBaseUrl").value = s.aiBaseUrl;
-  get<HTMLInputElement>("aiModelId").value = s.aiModelId;
+  get<HTMLSelectElement>("aiProvider").value = providerForBase(s.aiBaseUrl);
+  populateModelSelect(
+    get<HTMLSelectElement>("aiModelId"),
+    get<HTMLInputElement>("aiModelCustom"),
+    [],
+    s.aiModelId,
+  );
   get<HTMLInputElement>("aiMaxTokens").value = String(s.aiMaxTokens);
   get<HTMLInputElement>("aiTemperature").value = String(s.aiTemperature);
   get<HTMLTextAreaElement>("aiTranslationPrompt").value = s.aiTranslationPrompt;
   get<HTMLInputElement>("mineruToken").focus();
+
+  const providerSelect = get<HTMLSelectElement>("aiProvider");
+  const baseInput = get<HTMLInputElement>("aiBaseUrl");
+  const keyLink = dlg.querySelector<HTMLAnchorElement>("#ai-key-link");
+  const baseHint = dlg.querySelector<HTMLElement>("#ai-base-hint");
+  const modelSelect = get<HTMLSelectElement>("aiModelId");
+  const modelCustom = get<HTMLInputElement>("aiModelCustom");
+  const modelHint = dlg.querySelector<HTMLElement>("#model-hint");
+  const fetchModelsBtn =
+    dlg.querySelector<HTMLButtonElement>("#btnFetchModels");
+
+  const syncProvider = (updateBase: boolean) => {
+    const preset = AI_PROVIDERS[providerSelect.value] || AI_PROVIDERS.custom;
+    if (updateBase) baseInput.value = preset.baseUrl;
+    if (baseHint) baseHint.textContent = preset.hint;
+    if (keyLink) {
+      keyLink.hidden = !preset.keyUrl;
+      if (preset.keyUrl) keyLink.href = preset.keyUrl;
+    }
+  };
+  syncProvider(false);
+  providerSelect.addEventListener("change", () => syncProvider(true));
+  modelSelect.addEventListener("change", () => {
+    modelCustom.hidden = modelSelect.value !== "__custom__";
+    if (!modelCustom.hidden) modelCustom.focus();
+  });
+
+  fetchModelsBtn?.addEventListener("click", () => {
+    void (async () => {
+      const original = fetchModelsBtn.textContent || "获取模型";
+      fetchModelsBtn.disabled = true;
+      fetchModelsBtn.textContent = "获取中…";
+      if (modelHint) {
+        modelHint.classList.remove("field-hint-error");
+        modelHint.textContent = "正在向服务商读取可用模型…";
+      }
+      try {
+        const models = await api.fetchModels(
+          baseInput.value.trim(),
+          get<HTMLInputElement>("aiApiKey").value.trim() || undefined,
+        );
+        if (!models.length) throw new Error("服务商没有返回可用模型");
+        const currentModel =
+          modelSelect.value === "__custom__"
+            ? modelCustom.value.trim()
+            : modelSelect.value;
+        populateModelSelect(modelSelect, modelCustom, models, currentModel);
+        if (modelHint)
+          modelHint.textContent = `已获取 ${models.length} 个模型，请选择要使用的模型。`;
+      } catch (e) {
+        if (modelHint) {
+          modelHint.classList.add("field-hint-error");
+          modelHint.textContent = `获取模型失败：${(e as Error).message}。仍可手动输入模型 ID。`;
+        }
+      } finally {
+        fetchModelsBtn.disabled = false;
+        fetchModelsBtn.textContent = original;
+      }
+    })();
+  });
 
   dlg
     .querySelector('[data-act="cancel"]')
@@ -592,6 +897,11 @@ async function openSettings(): Promise<void> {
     void (async () => {
       saveBtn.disabled = true;
       try {
+        const selectedModel =
+          modelSelect.value === "__custom__"
+            ? modelCustom.value.trim()
+            : modelSelect.value;
+        if (!selectedModel) throw new Error("请选择或输入模型 ID");
         await api.saveSettings({
           mineruToken: get<HTMLInputElement>("mineruToken").value.trim(),
           mineruModelVersion: get<HTMLSelectElement>("mineruModelVersion")
@@ -601,7 +911,7 @@ async function openSettings(): Promise<void> {
           mineruFormula: get<HTMLInputElement>("mineruFormula").checked,
           aiBaseUrl: get<HTMLInputElement>("aiBaseUrl").value.trim(),
           aiApiKey: get<HTMLInputElement>("aiApiKey").value.trim(),
-          aiModelId: get<HTMLInputElement>("aiModelId").value.trim(),
+          aiModelId: selectedModel,
           aiMaxTokens:
             Number(get<HTMLInputElement>("aiMaxTokens").value) || 16384,
           aiTemperature: Number(get<HTMLInputElement>("aiTemperature").value),

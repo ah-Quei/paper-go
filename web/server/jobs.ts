@@ -34,6 +34,13 @@ import {
   type MinerUProgress,
 } from "./mineru";
 import { decodeJson, findEntry, readZip } from "./unzip";
+import {
+  runTranslationTask,
+  type TranslationJobState,
+  type TranslationRecord,
+  type TranslationStartPayload,
+} from "./translation";
+import type { RepairRecord } from "./repair";
 
 export interface PaperMeta {
   id: string;
@@ -57,18 +64,10 @@ export interface JobState {
   updatedAt: number;
 }
 
-interface TranslationRecord {
-  key: string;
-  modelId: string;
-  promptHash: string;
-  contentHash: string;
-  timestamp: number;
-  blocks: unknown;
-}
-
 export class JobManager {
   private dataDir: string;
   private jobs = new Map<string, JobState>();
+  private translationJobs = new Map<string, TranslationJobState>();
   private queue: string[] = [];
   private running = false;
 
@@ -102,6 +101,12 @@ export class JobManager {
   private translationPath(id: string) {
     return join(this.paperDir(id), "translation.json");
   }
+  private translationJobPath(id: string) {
+    return join(this.paperDir(id), "translation_job.json");
+  }
+  private repairsPath(id: string) {
+    return join(this.paperDir(id), "repairs.json");
+  }
 
   async init(): Promise<void> {
     await mkdir(this.cacheDir, { recursive: true });
@@ -128,6 +133,33 @@ export class JobManager {
         this.jobs.set(job.id, job);
       } catch {
         /* unreadable job file — ignore */
+      }
+    }
+
+    // Translation jobs are durable too. A provider request cannot be resumed
+    // after a server restart, so surface an explicit retryable error instead
+    // of leaving the UI spinning forever.
+    let paperDirs: string[] = [];
+    try {
+      paperDirs = await readdir(this.cacheDir);
+    } catch {
+      /* empty */
+    }
+    for (const id of paperDirs) {
+      try {
+        const job = JSON.parse(
+          await readFile(this.translationJobPath(id), "utf8"),
+        ) as TranslationJobState;
+        if (job.status === "queued" || job.status === "running") {
+          job.status = "error";
+          job.error = "服务重启导致后台翻译中断，请重试";
+          job.phase = "翻译中断";
+          job.updatedAt = Date.now();
+          await writeFile(this.translationJobPath(id), JSON.stringify(job));
+        }
+        this.translationJobs.set(id, job);
+      } catch {
+        /* no translation job for this paper */
       }
     }
   }
@@ -427,6 +459,7 @@ export class JobManager {
 
   async deletePaper(id: string): Promise<void> {
     this.jobs.delete(id);
+    this.translationJobs.delete(id);
     this.queue = this.queue.filter((x) => x !== id);
     await rm(this.paperDir(id), { recursive: true, force: true });
     await rm(this.jobPath(id), { force: true });
@@ -434,6 +467,145 @@ export class JobManager {
 
   async zipFilePath(id: string): Promise<string | null> {
     return (await this.isCached(id)) ? this.zipPath(id) : null;
+  }
+
+  /* ---------------- background translation ---------------- */
+
+  async startTranslation(
+    id: string,
+    payload: TranslationStartPayload,
+  ): Promise<TranslationJobState> {
+    if (!(await this.isCached(id))) throw new Error("论文尚未解析完成");
+    const existing =
+      this.translationJobs.get(id) || (await this.readTranslationJob(id));
+    if (
+      existing &&
+      (existing.status === "queued" ||
+        existing.status === "running" ||
+        (existing.status === "done" && existing.key === payload.cache.key))
+    )
+      return existing;
+
+    const job: TranslationJobState = {
+      paperId: id,
+      status: "queued",
+      key: payload.cache.key,
+      modelId: payload.cache.modelId,
+      totalBlocks: payload.totalBlocks,
+      completedBlocks: 0,
+      phase: "等待开始",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    this.translationJobs.set(id, job);
+    await this.writeTranslationJob(job);
+    void this.runTranslationJob(id, job, payload);
+    return job;
+  }
+
+  async getTranslationJob(id: string): Promise<TranslationJobState | null> {
+    return this.translationJobs.get(id) || this.readTranslationJob(id);
+  }
+
+  async recentTranslationJobs(): Promise<TranslationJobState[]> {
+    const cutoff = Date.now() - 10 * 60_000;
+    return [...this.translationJobs.values()]
+      .filter(
+        (job) =>
+          job.status === "queued" ||
+          job.status === "running" ||
+          (job.status === "error" && job.updatedAt > cutoff),
+      )
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  private async readTranslationJob(
+    id: string,
+  ): Promise<TranslationJobState | null> {
+    try {
+      return JSON.parse(
+        await readFile(this.translationJobPath(id), "utf8"),
+      ) as TranslationJobState;
+    } catch {
+      return null;
+    }
+  }
+
+  private async writeTranslationJob(job: TranslationJobState): Promise<void> {
+    this.translationJobs.set(job.paperId, job);
+    await writeFile(this.translationJobPath(job.paperId), JSON.stringify(job));
+  }
+
+  private async updateTranslationJob(
+    id: string,
+    patch: Partial<TranslationJobState>,
+    persist = true,
+  ): Promise<void> {
+    const current = this.translationJobs.get(id);
+    if (!current) return;
+    const next = { ...current, ...patch, updatedAt: Date.now() };
+    this.translationJobs.set(id, next);
+    if (persist)
+      await writeFile(this.translationJobPath(id), JSON.stringify(next));
+  }
+
+  private async runTranslationJob(
+    id: string,
+    job: TranslationJobState,
+    payload: TranslationStartPayload,
+  ): Promise<void> {
+    await this.updateTranslationJob(id, {
+      status: "running",
+      phase: "正在翻译",
+      completedBlocks: 0,
+      error: undefined,
+    });
+    try {
+      const record = await runTranslationTask(
+        payload,
+        (completedBlocks, totalBlocks) => {
+          void this.updateTranslationJob(
+            id,
+            { completedBlocks, totalBlocks, phase: "正在翻译" },
+            false,
+          );
+        },
+      );
+      await this.saveTranslation(id, record);
+      await this.updateTranslationJob(id, {
+        status: "done",
+        phase: "翻译完成",
+        completedBlocks: job.totalBlocks,
+        error: undefined,
+      });
+    } catch (e) {
+      await this.updateTranslationJob(id, {
+        status: "error",
+        phase: "翻译失败",
+        error: (e as Error).message || String(e),
+      });
+    }
+  }
+
+  /* ---------------- vision repair cache ---------------- */
+
+  async getRepairs(id: string): Promise<RepairRecord[]> {
+    try {
+      const parsed = JSON.parse(await readFile(this.repairsPath(id), "utf8"));
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async saveRepair(id: string, record: RepairRecord): Promise<void> {
+    const repairs = await this.getRepairs(id);
+    const next = [
+      ...repairs.filter((item) => item.blockId !== record.blockId),
+      record,
+    ];
+    await mkdir(this.paperDir(id), { recursive: true });
+    await writeFile(this.repairsPath(id), JSON.stringify(next));
   }
 
   /* ---------------- translation cache ---------------- */
@@ -452,7 +624,9 @@ export class JobManager {
   }
 
   async clearTranslation(id: string): Promise<void> {
+    this.translationJobs.delete(id);
     await rm(this.translationPath(id), { force: true });
+    await rm(this.translationJobPath(id), { force: true });
   }
 
   /** Remove stale upload temp files (called on boot + lazily). */

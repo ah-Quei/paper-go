@@ -1,0 +1,33 @@
+# 构建在镜像内完成，宿主机产物不进去
+node_modules/
+web/dist/
+web/data/
+web/config.json
+web/test/tmp/
+.scaffold/
+
+# local secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# 版本库与开发噪音
+.git/
+.gitignore
+.DS_Store
+*.log
+
+# 插件产物（Web 服务不需要）
+addon/
+
+# 演示夹具（Web 服务不需要）
+userscript/demo/
+userscript/build/
+userscript/screenshots/
+docs/
+
+# 注意：userscript/vendor/ 有意不排除 —— Dockerfile 里的
+# fetch-userscript-vendor.mjs 会复用已下载的 pdf.js/DOMPurify，
+# 没有它时再联网下载。

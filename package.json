@@ -25,6 +25,14 @@
     "lint:fix": "prettier --write . && eslint . --fix",
     "release": "zotero-plugin release",
     "test": "zotero-plugin test",
+    "userscript:build": "node userscript/build.mjs",
+    "userscript:demo": "node userscript/build.mjs --demo",
+    "userscript:test": "node userscript/test/run.mjs",
+    "userscript:vendor": "node scripts/fetch-userscript-vendor.mjs",
+    "web:build": "node web/build.mjs",
+    "web:start": "node web/dist/server.cjs",
+    "web:dev": "node web/build.mjs && node web/dist/server.cjs",
+    "web:test": "node web/test/e2e.mjs",
     "update-deps": "npm update --save"
   },
   "dependencies": {

@@ -7,6 +7,11 @@
  */
 
 import type { JobState, PaperMeta } from "../server/jobs";
+import type {
+  TranslationJobState,
+  TranslationStartPayload,
+} from "../server/translation";
+import type { RepairRecord, RepairRequest } from "../server/repair";
 
 export interface PapersResponse {
   papers: PaperMeta[];
@@ -125,10 +130,64 @@ export async function saveSettings(
   );
 }
 
+/** Discover OpenAI-compatible models through the server (AI key stays there). */
+export async function fetchModels(
+  baseUrl: string,
+  apiKey?: string,
+): Promise<string[]> {
+  const result = await json<{ models: string[] }>(
+    await fetch(apiUrl("/api/models"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ baseUrl, apiKey }),
+    }),
+  );
+  return result.models || [];
+}
+
 /* ---------------- translation ---------------- */
 
 export async function getTranslation(id: string): Promise<any | null> {
   return json<any | null>(await fetch(apiUrl(`/api/papers/${id}/translation`)));
+}
+
+/** Start (or attach to) a durable server-side translation job. */
+export async function startTranslation(
+  id: string,
+  payload: TranslationStartPayload,
+): Promise<TranslationJobState> {
+  return json<TranslationJobState>(
+    await fetch(apiUrl(`/api/papers/${id}/translate`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  );
+}
+
+export async function getTranslationJob(
+  id: string,
+): Promise<TranslationJobState | null> {
+  const res = await fetch(apiUrl(`/api/papers/${id}/translate`));
+  if (res.status === 404) return null;
+  return json<TranslationJobState>(res);
+}
+
+export async function getRepairs(id: string): Promise<RepairRecord[]> {
+  return json<RepairRecord[]>(await fetch(apiUrl(`/api/papers/${id}/repairs`)));
+}
+
+export async function repairBlock(
+  id: string,
+  payload: RepairRequest,
+): Promise<RepairRecord> {
+  return json<RepairRecord>(
+    await fetch(apiUrl(`/api/papers/${id}/repair`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  );
 }
 
 export async function saveTranslation(

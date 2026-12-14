@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PaperGo demo</title>
+    <!--
+      All third-party libs are served from ./lib so the demo works offline and
+      inside headless screenshots without hitting a CDN.
+    -->
+    <link rel="stylesheet" href="lib/katex.min.css" />
+    <script src="lib/katex.min.js"></script>
+    <script src="lib/auto-render.min.js"></script>
+    <script src="lib/purify.min.js"></script>
+    <script src="lib/pdf.min.js"></script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #f3f4f6;
+      }
+      #root {
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = "lib/pdf.worker.min.js";
+    </script>
+    <script src="harness.js"></script>
+  </body>
+</html>

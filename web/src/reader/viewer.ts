@@ -48,6 +48,21 @@ export interface ViewerHooks {
 
 type Pane = "text" | "pdf";
 
+interface SearchResult {
+  id: number;
+  page: number;
+  text: string;
+  snippet: string;
+  matchStart: number;
+  matchLength: number;
+}
+
+interface ProblemBlock {
+  id: number;
+  kind: "text" | "equation";
+  original: string;
+}
+
 export class Viewer {
   private root: HTMLElement;
   private data: PaperData;
@@ -65,6 +80,17 @@ export class Viewer {
   private pinnedId: number | null = null;
   private activeId: number | null = null;
   private observer: IntersectionObserver | null = null;
+  private translating = false;
+  private translationMode: "original" | "translated" = "original";
+  private pdfReady = false;
+  private lastPdfSource: ArrayBuffer | string | null = null;
+  private focusMode = false;
+  private searchOpen = false;
+  private searchQuery = "";
+  private searchResults: SearchResult[] = [];
+  private searchIndex = -1;
+  private keydownHandler: ((e: KeyboardEvent) => void) | null = null;
+  private sourcePageCanvases = new Map<number, HTMLCanvasElement>();
 
   constructor(root: HTMLElement, data: PaperData, hooks: ViewerHooks = {}) {
     this.root = root;
@@ -119,21 +145,39 @@ export class Viewer {
             <span class="pg-zoom" id="pgZoomLabel">100%</span>
             <button class="pg-btn pg-zoombtn" id="pgZoomIn" type="button" title="放大" aria-label="放大">+</button>
             <button class="pg-btn pg-zoombtn" id="pgFitWidth" type="button" title="适应宽度" aria-label="适应宽度">${icon("fit", "sm")}</button>
-            <button class="pg-btn pg-zoombtn" id="pgToggleBoxes" type="button" title="显示/隐藏 PDF 高亮框" aria-label="显示或隐藏 PDF 高亮框">${icon("boxes", "sm")}</button>
-            <button class="pg-btn" id="pgTranslate" type="button" title="AI 翻译" aria-label="AI 翻译">文</button>
+            <button class="pg-btn pg-zoombtn" id="pgToggleBoxes" type="button" title="显示 PDF 高亮框" aria-label="显示 PDF 高亮框" aria-pressed="false">${icon("boxes", "sm")}</button>
+            <button class="pg-btn" id="pgSearch" type="button" title="搜索论文（/）" aria-label="搜索论文">${icon("search", "sm")}</button>
+            <button class="pg-btn" id="pgFocus" type="button" title="专注模式（F）" aria-label="专注模式" aria-pressed="false">${icon("focus", "sm")}</button>
+            <button class="pg-btn pg-translate-btn" id="pgTranslate" type="button" title="AI 翻译" aria-label="AI 翻译"><span id="pgTranslateLabel">译</span></button>
             <button class="pg-btn" id="pgSettings" type="button" title="设置" aria-label="设置">${icon("settings", "sm")}</button>
           </div>
         </header>
 
+        <div class="pg-search" id="pgSearchPanel" hidden>
+          <div class="pg-search-bar">
+            <span class="pg-search-icon" aria-hidden="true">${icon("search", "sm")}</span>
+            <input id="pgSearchInput" type="search" autocomplete="off" spellcheck="false" placeholder="搜索正文、标题、图注…" aria-label="搜索论文内容" />
+            <span class="pg-search-count" id="pgSearchCount">0/0</span>
+            <button class="pg-search-nav" id="pgSearchPrev" type="button" title="上一个结果" aria-label="上一个结果">${icon("chevron-up", "sm")}</button>
+            <button class="pg-search-nav" id="pgSearchNext" type="button" title="下一个结果" aria-label="下一个结果">${icon("chevron-down", "sm")}</button>
+            <button class="pg-search-nav" id="pgSearchClose" type="button" title="关闭搜索" aria-label="关闭搜索">${icon("close", "sm")}</button>
+          </div>
+          <div class="pg-search-results" id="pgSearchResults"></div>
+        </div>
+
         <div class="pg-switch" role="group" aria-label="阅读视图">
-          <button type="button" data-pane-btn="text" aria-pressed="true">译文</button>
+          <button type="button" data-pane-btn="text" aria-pressed="true">正文</button>
           <button type="button" data-pane-btn="pdf" aria-pressed="false">原文 PDF</button>
         </div>
 
         <main class="pg-workspace">
           <section class="pg-pane pg-pdf-pane" id="pgPdfPane">
             <div class="pg-pdf-scroll" id="pgPdfScroll"></div>
-            <div class="pg-pdf-status" id="pgPdfStatus">正在加载 PDF…</div>
+            <div class="pg-pdf-status" id="pgPdfStatus" role="status" aria-live="polite">
+              <span class="pg-pdf-spinner" aria-hidden="true"></span>
+              <span class="pg-pdf-status-text">正在加载 PDF…</span>
+              <button class="pg-pdf-retry" id="pgPdfRetry" type="button" hidden>重试</button>
+            </div>
           </section>
           <div class="pg-splitter" id="pgSplitter" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整原文与正文的宽度"></div>
           <section class="pg-pane pg-content-pane">
@@ -142,9 +186,14 @@ export class Viewer {
             </div>
           </section>
         </main>
+        <div class="pg-focus-bar" id="pgFocusBar" hidden>
+          <button type="button" id="pgFocusSearch">${icon("search", "sm")}搜索</button>
+          <button type="button" id="pgExitFocus">退出专注 <kbd>Esc</kbd></button>
+        </div>
       </div>`;
 
     this.root.dataset.pane = "text";
+    this.root.dataset.pdfState = "loading";
 
     const titleEl = this.root.querySelector("#pgTitle") as HTMLElement;
     titleEl.textContent = this.data.title || "未命名论文";
@@ -167,16 +216,66 @@ export class Viewer {
     this.root
       .querySelector("#pgFitWidth")
       ?.addEventListener("click", () => this.fitWidth());
-    this.root.querySelector("#pgToggleBoxes")?.addEventListener("click", () => {
-      this.root
-        .querySelector(".pg-pdf-pane")
-        ?.classList.toggle("show-boxes");
+    const toggleBoxes =
+      this.root.querySelector<HTMLButtonElement>("#pgToggleBoxes");
+    toggleBoxes?.addEventListener("click", () => {
+      const pane = this.root.querySelector(".pg-pdf-pane");
+      const visible = pane?.classList.toggle("show-boxes") || false;
+      toggleBoxes.classList.toggle("is-active", visible);
+      toggleBoxes.setAttribute("aria-pressed", String(visible));
+      toggleBoxes.title = visible ? "隐藏 PDF 高亮框" : "显示 PDF 高亮框";
+      toggleBoxes.setAttribute(
+        "aria-label",
+        visible ? "隐藏 PDF 高亮框" : "显示 PDF 高亮框",
+      );
     });
+    this.root.querySelector("#pgSearch")?.addEventListener("click", () => {
+      this.openSearch();
+    });
+    this.root.querySelector("#pgFocusSearch")?.addEventListener("click", () => {
+      this.openSearch();
+    });
+    this.root.querySelector("#pgFocus")?.addEventListener("click", () => {
+      this.toggleFocus();
+    });
+    this.root.querySelector("#pgExitFocus")?.addEventListener("click", () => {
+      this.toggleFocus(false);
+    });
+    this.root.querySelector("#pgSearchClose")?.addEventListener("click", () => {
+      this.closeSearch();
+    });
+    this.root.querySelector("#pgSearchPrev")?.addEventListener("click", () => {
+      this.stepSearch(-1);
+    });
+    this.root.querySelector("#pgSearchNext")?.addEventListener("click", () => {
+      this.stepSearch(1);
+    });
+    this.root
+      .querySelector("#pgSearchInput")
+      ?.addEventListener("input", () => this.runSearch());
+    this.root
+      .querySelector<HTMLInputElement>("#pgSearchInput")
+      ?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          this.stepSearch(e.shiftKey ? -1 : 1);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          this.closeSearch();
+        }
+      });
+    this.keydownHandler = (e) => this.onGlobalKeydown(e);
+    window.addEventListener("keydown", this.keydownHandler);
+
     this.root.querySelector("#pgTranslate")?.addEventListener("click", () => {
       hooks.onTranslate?.();
     });
     this.root.querySelector("#pgSettings")?.addEventListener("click", () => {
       hooks.onSettings?.();
+    });
+    this.root.querySelector("#pgPdfRetry")?.addEventListener("click", () => {
+      if (this.lastPdfSource)
+        void this.loadPdf(this.lastPdfSource).catch(() => {});
     });
 
     for (const btn of this.root.querySelectorAll<HTMLButtonElement>(
@@ -192,6 +291,165 @@ export class Viewer {
     this.bindSplitter(splitter, pdfPane);
   }
 
+  /* ---------------- focus mode ---------------- */
+
+  private toggleFocus(force?: boolean): void {
+    const next = force ?? !this.focusMode;
+    if (next === this.focusMode) return;
+    this.focusMode = next;
+    this.root.classList.toggle("is-focus", next);
+    const button = this.root.querySelector<HTMLButtonElement>("#pgFocus");
+    const bar = this.root.querySelector<HTMLElement>("#pgFocusBar");
+    button?.classList.toggle("is-active", next);
+    button?.setAttribute("aria-pressed", String(next));
+    button?.setAttribute("aria-label", next ? "退出专注模式" : "专注模式");
+    if (bar) bar.hidden = !next;
+    if (next) this.closeSearch();
+    else requestAnimationFrame(() => this.scheduleFit());
+  }
+
+  private onGlobalKeydown(e: KeyboardEvent): void {
+    const target = e.target;
+    const typing =
+      target instanceof HTMLElement &&
+      (target.matches("input, textarea, select") || target.isContentEditable);
+    if (e.key === "Escape") {
+      if (this.searchOpen) this.closeSearch();
+      else if (this.focusMode) this.toggleFocus(false);
+      return;
+    }
+    if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "/") {
+      e.preventDefault();
+      this.openSearch();
+    } else if (e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      this.toggleFocus();
+    }
+  }
+
+  /* ---------------- in-paper search ---------------- */
+
+  private openSearch(): void {
+    this.searchOpen = true;
+    const panel = this.root.querySelector<HTMLElement>("#pgSearchPanel");
+    const input = this.root.querySelector<HTMLInputElement>("#pgSearchInput");
+    if (panel) panel.hidden = false;
+    this.root.classList.add("search-open");
+    input?.focus();
+    input?.select();
+    if (this.searchQuery) this.runSearch();
+  }
+
+  private closeSearch(): void {
+    this.searchOpen = false;
+    const panel = this.root.querySelector<HTMLElement>("#pgSearchPanel");
+    if (panel) panel.hidden = true;
+    this.root.classList.remove("search-open");
+  }
+
+  private runSearch(): void {
+    const input = this.root.querySelector<HTMLInputElement>("#pgSearchInput");
+    const query = (input?.value || "").trim();
+    this.searchQuery = query;
+    this.searchResults = [];
+    this.searchIndex = -1;
+    if (query) {
+      const needle = query.toLocaleLowerCase();
+      for (const [id, rec] of this.byId) {
+        const text = (rec.el?.textContent || plainText(rec.block.html))
+          .replace(/\s+/g, " ")
+          .trim();
+        if (!text) continue;
+        const index = text.toLocaleLowerCase().indexOf(needle);
+        if (index < 0) continue;
+        const start = Math.max(0, index - 42);
+        const end = Math.min(text.length, index + query.length + 72);
+        this.searchResults.push({
+          id,
+          page: rec.block.page,
+          text,
+          snippet: text.slice(start, end),
+          matchStart: index - start,
+          matchLength: query.length,
+        });
+      }
+      if (this.searchResults.length) this.searchIndex = 0;
+    }
+    this.renderSearchResults();
+    if (this.searchIndex >= 0) this.gotoSearchResult(this.searchIndex, false);
+  }
+
+  private renderSearchResults(): void {
+    const count = this.root.querySelector<HTMLElement>("#pgSearchCount");
+    const list = this.root.querySelector<HTMLElement>("#pgSearchResults");
+    if (count)
+      count.textContent = this.searchResults.length
+        ? `${this.searchIndex + 1}/${this.searchResults.length}`
+        : "0/0";
+    if (!list) return;
+    list.replaceChildren();
+    if (!this.searchQuery) return;
+    if (!this.searchResults.length) {
+      const empty = document.createElement("div");
+      empty.className = "pg-search-empty";
+      empty.textContent = "没有匹配结果";
+      list.append(empty);
+      return;
+    }
+    this.searchResults.forEach((result, index) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = `pg-search-result${index === this.searchIndex ? " current" : ""}`;
+      const page = document.createElement("span");
+      page.className = "pg-search-page";
+      page.textContent = `P${result.page + 1}`;
+      const snippet = document.createElement("span");
+      snippet.className = "pg-search-snippet";
+      snippet.append(
+        document.createTextNode(result.snippet.slice(0, result.matchStart)),
+      );
+      const mark = document.createElement("mark");
+      mark.textContent = result.snippet.slice(
+        result.matchStart,
+        result.matchStart + result.matchLength,
+      );
+      snippet.append(mark);
+      snippet.append(
+        document.createTextNode(
+          result.snippet.slice(result.matchStart + result.matchLength),
+        ),
+      );
+      item.append(page, snippet);
+      item.addEventListener("click", () => {
+        this.searchIndex = index;
+        this.renderSearchResults();
+        this.gotoSearchResult(index, true);
+      });
+      list.append(item);
+    });
+  }
+
+  private stepSearch(direction: number): void {
+    if (!this.searchResults.length) return;
+    this.searchIndex =
+      (this.searchIndex + direction + this.searchResults.length) %
+      this.searchResults.length;
+    this.renderSearchResults();
+    this.gotoSearchResult(this.searchIndex, true);
+  }
+
+  private gotoSearchResult(index: number, scroll: boolean): void {
+    const result = this.searchResults[index];
+    if (!result) return;
+    this.pinnedId = result.id;
+    this.activeId = result.id;
+    this.paint();
+    if (!scroll) return;
+    this.scrollPanelToBlock(result.id);
+    if (!this.focusMode) this.scrollPdfToBlock(result.id);
+  }
+
   /** Single-column phones switch panes from the segment above the workspace. */
   private setPane(pane: Pane) {
     if (this.root.dataset.pane !== pane) {
@@ -200,9 +458,7 @@ export class Viewer {
       const content = this.root.querySelector(
         "#pgContentScroll",
       ) as HTMLElement | null;
-      const pdf = this.root.querySelector(
-        "#pgPdfScroll",
-      ) as HTMLElement | null;
+      const pdf = this.root.querySelector("#pgPdfScroll") as HTMLElement | null;
       const textOffset = content?.scrollTop ?? 0;
       const pdfOffset = pdf?.scrollTop ?? 0;
 
@@ -210,10 +466,7 @@ export class Viewer {
       for (const btn of this.root.querySelectorAll<HTMLButtonElement>(
         "[data-pane-btn]",
       )) {
-        btn.setAttribute(
-          "aria-pressed",
-          String(btn.dataset.paneBtn === pane),
-        );
+        btn.setAttribute("aria-pressed", String(btn.dataset.paneBtn === pane));
       }
 
       requestAnimationFrame(() => {
@@ -247,6 +500,11 @@ export class Viewer {
       const rect = shell.getBoundingClientRect();
       const pct = ((e.clientX - rect.left) / rect.width) * 100;
       pdfPane.style.flexBasis = `${Math.min(80, Math.max(26, pct))}%`;
+      // Dragging the divider is a layout operation, not a zoom operation.
+      // Always refit so a previously zoomed-in PDF cannot leave a large blank
+      // strip beside the page.
+      this.fitMode = true;
+      this.scheduleFit();
     });
     window.addEventListener("pointerup", () => {
       if (!dragging) return;
@@ -267,6 +525,7 @@ export class Viewer {
       const step = e.key === "ArrowRight" ? 24 : -24;
       const pct = ((current + step) / total) * 100;
       pdfPane.style.flexBasis = `${Math.min(80, Math.max(26, pct))}%`;
+      this.fitMode = true;
       this.scheduleFit();
     });
 
@@ -281,32 +540,82 @@ export class Viewer {
   /* ---------------- PDF ---------------- */
 
   async loadPdf(source: ArrayBuffer | string) {
+    this.lastPdfSource =
+      source instanceof ArrayBuffer ? source.slice(0) : source;
+    this.pdfReady = false;
+    this.root.dataset.pdfState = "loading";
+    this.setPdfStatus("loading", "正在加载 PDF…");
     const pdfjsLib = (window as any).pdfjsLib;
-    if (!pdfjsLib) throw new Error("pdf.js 未加载");
+    if (!pdfjsLib) {
+      const error = new Error("pdf.js 未加载");
+      this.showPdfError(error.message);
+      throw error;
+    }
     const workerUrl =
       this.data.pdfWorkerUrl || (window as any).__PAPERGO_PDF_WORKER__;
     if (workerUrl) pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
-    const task = pdfjsLib.getDocument(
-      source instanceof ArrayBuffer
-        ? { data: new Uint8Array(source) }
-        : { url: source },
-    );
-    this.pdfDoc = await task.promise;
-    // Page geometry comes from MinerU's layout.json; it is authoritative for the
-    // bbox overlay even before a pdf.js page object is attached.
-    await Promise.all(
-      this.pages.map(async (p, i) => {
-        try {
-          p.pdfPage = await this.pdfDoc.getPage(i + 1);
-        } catch {
-          p.pdfPage = null;
-        }
-      }),
-    );
-    this.fitMode = true;
-    this.fitWidth();
-    const status = this.root.querySelector("#pgPdfStatus") as HTMLElement | null;
-    if (status) status.style.display = "none";
+    try {
+      const task = pdfjsLib.getDocument(
+        source instanceof ArrayBuffer
+          ? // pdf.js transfers the buffer to its worker. Keep our own copy so
+            // the retry button can reuse it after a failed render.
+            { data: new Uint8Array(source.slice(0)) }
+          : { url: source },
+      );
+      this.pdfDoc = await task.promise;
+      this.setPdfStatus("loading", "正在渲染 PDF…");
+      // Page geometry comes from MinerU's layout.json; it is authoritative for
+      // the bbox overlay even before a pdf.js page object is attached.
+      await Promise.all(
+        this.pages.map(async (p, i) => {
+          try {
+            p.pdfPage = await this.pdfDoc.getPage(i + 1);
+          } catch {
+            p.pdfPage = null;
+          }
+        }),
+      );
+      this.fitMode = true;
+      this.fitWidth();
+      // Paint the first visible page immediately instead of waiting for the
+      // observer; this avoids an apparently blank pane on slow devices.
+      await this.renderPage(0);
+    } catch (e) {
+      this.showPdfError((e as Error).message || "PDF 加载失败");
+      throw e;
+    }
+  }
+
+  private setPdfStatus(
+    state: "loading" | "ready" | "error",
+    message: string,
+  ): void {
+    this.root.dataset.pdfState = state;
+    const status = this.root.querySelector(
+      "#pgPdfStatus",
+    ) as HTMLElement | null;
+    if (!status) return;
+    status.hidden = state === "ready";
+    const text = status.querySelector(
+      ".pg-pdf-status-text",
+    ) as HTMLElement | null;
+    const spinner = status.querySelector(
+      ".pg-pdf-spinner",
+    ) as HTMLElement | null;
+    const retry = status.querySelector("#pgPdfRetry") as HTMLElement | null;
+    if (text) text.textContent = message;
+    if (spinner) spinner.hidden = state !== "loading";
+    if (retry) retry.hidden = state !== "error";
+  }
+
+  public showPdfError(message: string): void {
+    this.setPdfStatus("error", `PDF 加载失败：${message}`);
+  }
+
+  private markPdfReady(): void {
+    if (this.pdfReady) return;
+    this.pdfReady = true;
+    this.setPdfStatus("ready", "");
   }
 
   private buildPages() {
@@ -316,7 +625,7 @@ export class Viewer {
     for (let i = 0; i < this.data.numPages; i++) {
       const [pw, ph] = this.data.pageSizes[i] || [612, 792];
       const page = document.createElement("div");
-      page.className = "pg-page";
+      page.className = "pg-page is-loading";
       page.dataset.page = String(i);
 
       const badge = document.createElement("div");
@@ -397,6 +706,7 @@ export class Viewer {
       this.positionOverlays(p);
     }
     this.observePages();
+    if (this.pdfDoc) void this.renderPage(0);
   }
 
   private observePages() {
@@ -433,6 +743,8 @@ export class Viewer {
         transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
       });
       await p.task.promise;
+      p.el.classList.remove("is-loading");
+      this.markPdfReady();
     } catch {
       p.rendered = false;
     }
@@ -524,7 +836,7 @@ export class Viewer {
       el.dataset.id = String(b.id);
       el.dataset.page = String(b.page);
       el.dataset.type = b.type;
-      el.title = TYPE_LABELS[b.type] || b.type;
+      el.setAttribute("aria-label", TYPE_LABELS[b.type] || b.type);
       el.innerHTML = sanitize(b.html);
       el.addEventListener("mouseenter", () => this.setActive(b.id));
       el.addEventListener("mouseleave", () => this.setActive(null));
@@ -629,17 +941,224 @@ export class Viewer {
     });
   }
 
+  /* ---------------- automatic vision repair ---------------- */
+
+  findProblemBlocks(): ProblemBlock[] {
+    const problems: ProblemBlock[] = [];
+    for (const [id, rec] of this.byId) {
+      const text = plainText(rec.block.html);
+      if (!text) continue;
+      if (rec.block.type.includes("equation")) {
+        const hasKatex = !!rec.el?.querySelector(".katex");
+        const looksLikeLatex = /\\[a-zA-Z]+/.test(text);
+        if (!hasKatex && looksLikeLatex)
+          problems.push({ id, kind: "equation", original: text });
+      } else if (text.includes("\uFFFD")) {
+        problems.push({ id, kind: "text", original: text });
+      }
+    }
+    return problems;
+  }
+
+  async captureBlockImage(id: number): Promise<string> {
+    const rec = this.byId.get(id);
+    const pageIndex = rec?.block.page;
+    const page = pageIndex == null ? null : this.pages[pageIndex];
+    if (!rec || !page?.pdfPage || !rec.block.bbox)
+      throw new Error("无法定位问题块");
+    const source = await this.getSourcePageCanvas(pageIndex!);
+    const viewport = page.pdfPage.getViewport({ scale: 2 });
+    const [x0, y0, x1, y1] = rec.block.bbox;
+    const pageW = page.rect.width;
+    const pageH = page.rect.height;
+    const rect = viewport.convertToViewportRectangle([
+      (x0 / 1000) * pageW,
+      pageH - (y1 / 1000) * pageH,
+      (x1 / 1000) * pageW,
+      pageH - (y0 / 1000) * pageH,
+    ]);
+    const left = Math.min(rect[0], rect[2]);
+    const top = Math.min(rect[1], rect[3]);
+    const width = Math.abs(rect[2] - rect[0]);
+    const height = Math.abs(rect[3] - rect[1]);
+    const pad = 14;
+    const sx = Math.max(0, left - pad);
+    const sy = Math.max(0, top - pad);
+    const sw = Math.min(source.width - sx, width + pad * 2);
+    const sh = Math.min(source.height - sy, height + pad * 2);
+    if (sw <= 0 || sh <= 0) throw new Error("问题块截图区域为空");
+    const crop = document.createElement("canvas");
+    crop.width = Math.max(1, Math.floor(sw));
+    crop.height = Math.max(1, Math.floor(sh));
+    const ctx = crop.getContext("2d");
+    if (!ctx) throw new Error("无法创建截图");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, crop.width, crop.height);
+    ctx.drawImage(source, sx, sy, sw, sh, 0, 0, crop.width, crop.height);
+    return crop.toDataURL("image/png");
+  }
+
+  applyRepair(record: {
+    blockId: number;
+    kind: "text" | "equation";
+    content: string;
+    originalHash?: string;
+  }): boolean {
+    const rec = this.byId.get(record.blockId);
+    if (!rec?.el) return false;
+    const original = plainText(rec.block.html);
+    if (
+      record.originalHash &&
+      record.originalHash !== repairOriginalHash(original)
+    )
+      return false;
+    const content = String(record.content || "").trim();
+    if (!content || content.includes("\uFFFD")) return false;
+
+    let html: string;
+    if (record.kind === "equation") {
+      const math = content
+        .trim()
+        .replace(/^\$\$?/, "")
+        .replace(/\$\$?$/, "")
+        .trim();
+      try {
+        (window as any).katex.renderToString(math, {
+          displayMode: true,
+          throwOnError: true,
+        });
+      } catch {
+        return false;
+      }
+      html = `<div class="equation">$$${escapeHtml(math)}$$</div>`;
+    } else {
+      const doc = new DOMParser().parseFromString(rec.block.html, "text/html");
+      const first = doc.body.firstElementChild as HTMLElement | null;
+      if (first) {
+        first.textContent = content;
+        html = first.outerHTML;
+      } else {
+        html = `<p>${escapeHtml(content)}</p>`;
+      }
+    }
+
+    rec.block.html = html;
+    rec.el.innerHTML = sanitize(html);
+    this.renderMath(rec.el);
+    if (this.searchOpen && this.searchQuery) this.runSearch();
+    return true;
+  }
+
+  private async getSourcePageCanvas(
+    pageIndex: number,
+  ): Promise<HTMLCanvasElement> {
+    const cached = this.sourcePageCanvases.get(pageIndex);
+    if (cached) return cached;
+    const page = this.pages[pageIndex];
+    if (!page?.pdfPage) throw new Error("PDF 页面尚未加载");
+    const viewport = page.pdfPage.getViewport({ scale: 2 });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.floor(viewport.width));
+    canvas.height = Math.max(1, Math.floor(viewport.height));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("无法渲染 PDF 截图");
+    await page.pdfPage.render({ canvasContext: ctx, viewport }).promise;
+    this.sourcePageCanvases.set(pageIndex, canvas);
+    return canvas;
+  }
+
+  /** Translation progress lives only in the toolbar; it never shifts content. */
+  setTranslating(
+    active: boolean,
+    detail = "正在准备翻译…",
+    progress?: { done: number; total: number },
+  ): void {
+    this.translating = active;
+    const button = this.root.querySelector(
+      "#pgTranslate",
+    ) as HTMLButtonElement | null;
+    const label = this.root.querySelector(
+      "#pgTranslateLabel",
+    ) as HTMLElement | null;
+    if (button) {
+      button.disabled = active;
+      button.classList.toggle("is-busy", active);
+      button.setAttribute("aria-busy", String(active));
+      button.title = active
+        ? detail
+        : this.translationMode === "translated"
+          ? "切回原文"
+          : "AI 翻译";
+    }
+    if (label) {
+      label.textContent = active
+        ? progress?.total
+          ? `译 ${progress.done}/${progress.total}`
+          : "译…"
+        : this.translationMode === "translated"
+          ? "原"
+          : "译";
+    }
+    const paneButton = this.root.querySelector<HTMLButtonElement>(
+      '[data-pane-btn="text"]',
+    );
+    if (paneButton)
+      paneButton.textContent =
+        this.translationMode === "translated" ? "译文" : "正文";
+  }
+
+  setTranslationView(translated: boolean): void {
+    this.translationMode = translated ? "translated" : "original";
+    this.setTranslating(false);
+  }
+
   /** Exposed for the translation layer: replace one block's HTML in place. */
   replaceBlockHtml(id: number, html: string) {
     const rec = this.byId.get(id);
     if (!rec?.el) return;
     rec.el.innerHTML = sanitize(html);
     this.renderMath(rec.el);
+    if (this.searchOpen && this.searchQuery) this.runSearch();
+  }
+
+  destroy(): void {
+    if (this.keydownHandler)
+      window.removeEventListener("keydown", this.keydownHandler);
+    this.keydownHandler = null;
+    this.observer?.disconnect();
   }
 
   getBlockHtml(id: number): string {
     return this.byId.get(id)?.block.html || "";
   }
+}
+
+function escapeHtml(text: string): string {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function repairOriginalHash(original: string): string {
+  let hash = 2166136261;
+  const text = String(original || "");
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+function plainText(html: string): string {
+  return String(html || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .trim();
 }
 
 function prefersReducedMotion(): boolean {

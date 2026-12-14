@@ -1,4 +1,42 @@
-# Zotero MinerU Viewer
+# PaperGo
+
+PaperGo 是一个自托管的论文阅读工具，包含两个客户端：
+
+- **Web 服务**：上传 PDF，MinerU 解析后在浏览器双栏阅读，支持 bbox 联动、后台翻译、自动 AI 校对、论文内搜索和专注模式。
+- **Zotero 插件**：在 Zotero 原生阅读器侧栏中查看 MinerU 解析结果。
+
+## Web 服务
+
+### Docker 部署
+
+```bash
+docker compose up -d --build
+# 打开 http://localhost:8780
+```
+
+首次在网页「设置」中填写 MinerU Token 和 AI Key。配置、论文、翻译和修复结果保存在 `papergo-data` 卷中。
+
+### 本地开发
+
+```bash
+npm ci
+npm run web:build
+npm run web:start
+# 打开 http://localhost:8780
+```
+
+完整说明见 [web/README.md](web/README.md)。
+
+### 主要功能
+
+- PDF 原文 + MinerU 结构化正文双栏阅读
+- 正文与 PDF bbox 双向定位
+- 后台 AI 翻译，刷新或离开页面不中断
+- 自动检测乱码和公式错误，并使用视觉模型修复
+- 论文内搜索、章节目录、专注模式
+- 按 PDF 内容哈希缓存，重复上传不重复解析
+
+## Zotero 插件
 
 A Zotero 7+ plugin that parses PDF attachments with the [MinerU](https://mineru.net) cloud API and shows the extracted content in the **native PDF reader sidebar**, with optional AI translation and PDF region highlighting.
 
@@ -10,7 +48,7 @@ Right-click a PDF attachment → "View with MinerU"
        · sidenav “MinerU”: extracted HTML/KaTeX + AI translate / reprocess
 ```
 
-## Features
+### Features
 
 - **Native reader integration** — MinerU results appear as a reader sidenav panel (not a separate dual-pane window).
 - **Bidirectional linking** — hover/click a content block to highlight its region on the PDF (and the reverse).
@@ -20,15 +58,15 @@ Right-click a PDF attachment → "View with MinerU"
 - **AI translation** — translate filtered blocks in the sidenav; cache is per-paper (`translation_cache.json`) and keyed by content hash + model + prompt.
 - **Bundled assets** — KaTeX, highlight.js, DOMPurify ship with the plugin.
 
-## Setup
+### Setup
 
-### Get a MinerU API key
+#### Get a MinerU API key
 
 1. Sign in at [mineru.net](https://mineru.net)
 2. Go to **User Center → API Token**
 3. Copy your token
 
-### Install the plugin
+#### Install the plugin
 
 1. Build the `.xpi` (or download a release):
 
@@ -41,7 +79,7 @@ Right-click a PDF attachment → "View with MinerU"
 2. In Zotero: **Tools → Add-ons → gear icon → Install Add-on From File…**
 3. Open **Preferences → MinerU Viewer** and paste your API key (and optional AI settings for translation / code refine)
 
-### Development
+#### Development
 
 ```bash
 npm install

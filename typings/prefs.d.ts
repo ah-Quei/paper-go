@@ -22,6 +22,9 @@ declare namespace _ZoteroTypes {
       "aiTranslationPrompt": string;
       "aiRetryCount": number;
       "aiTemperature": number;
+      "aiThinkingEnabled": boolean;
+      "aiThinkingLevel": string;
+      "blockHighlightEnabled": boolean;
     };
   }
 }

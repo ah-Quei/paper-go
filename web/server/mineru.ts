@@ -111,14 +111,15 @@ export async function submitFileTask(
   if (!data?.batch_id || !uploadUrl) throw new Error("MinerU 未返回上传地址");
 
   onProgress?.("上传 PDF", { pct: 0 });
-  const put = await fetch(uploadUrl, {
+  // undici accepts a Node Readable plus duplex:"half", but the DOM typings do
+  // not describe that combination.
+  const init = {
     method: "PUT",
     // No headers at all: any extra header breaks the pre-signed signature.
-    // A Node Readable is a valid fetch body — the PDF streams, never buffered.
     body: createReadStream(filePath),
-    // @ts-expect-error — undici accepts a Readable; the DOM typings do not.
     duplex: "half",
-  });
+  } as unknown as RequestInit;
+  const put = await fetch(uploadUrl, init);
   if (!put.ok) {
     throw new Error(`上传失败：HTTP ${put.status} ${put.statusText}`);
   }

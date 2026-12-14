@@ -123,9 +123,9 @@
   ></html:label>
 </groupbox>
 
-<!-- AI Translation Settings -->
+<!-- AI / 大模型设置 -->
 <groupbox>
-  <label><html:h2>AI翻译设置</html:h2></label>
+  <label><html:h2>大模型设置</html:h2></label>
 
   <hbox>
     <html:label for="zotero-prefpane-__addonRef__-aiBaseUrl">API Base URL:</html:label>
@@ -151,13 +151,75 @@
   <hbox style="margin-top: 12px">
     <html:label for="zotero-prefpane-__addonRef__-aiModelId">Model ID:</html:label>
   </hbox>
-  <html:input
-    type="text"
-    id="zotero-prefpane-__addonRef__-aiModelId"
-    preference="aiModelId"
-    placeholder="gpt-4o"
-    style="width: 100%"
-  ></html:input>
+  <!-- Text input for free typing + separate menulist to pick from API list.
+       (editable menulist is unreliable for typing in Zotero preference panes.) -->
+  <hbox align="center">
+    <html:input
+      type="text"
+      id="zotero-prefpane-__addonRef__-aiModelId"
+      preference="aiModelId"
+      placeholder="例如 gpt-4o / 自定义模型名"
+      style="flex: 1; min-width: 180px; width: 100%"
+    ></html:input>
+    <menulist
+      id="zotero-prefpane-__addonRef__-aiModelPick"
+      flex="1"
+      style="min-width: 140px; max-width: 220px"
+    >
+      <menupopup id="zotero-prefpane-__addonRef__-aiModelPopup">
+        <menuitem label="（下拉选择模型）" value="" />
+        <menuitem label="gpt-4o" value="gpt-4o" />
+        <menuitem label="gpt-4o-mini" value="gpt-4o-mini" />
+        <menuitem label="gpt-4.1" value="gpt-4.1" />
+        <menuitem label="o4-mini" value="o4-mini" />
+      </menupopup>
+    </menulist>
+    <button
+      id="zotero-prefpane-__addonRef__-aiFetchModels"
+      label="获取模型列表"
+    />
+  </hbox>
+  <html:label
+    id="zotero-prefpane-__addonRef__-aiFetchModelsStatus"
+    style="color: var(--fill-secondary); font-size: 11px"
+  >左侧直接输入模型 ID；右侧下拉选择（可先点「获取模型列表」从 API 加载）。</html:label>
+
+  <hbox style="margin-top: 12px" align="center">
+    <html:input
+      type="checkbox"
+      id="zotero-prefpane-__addonRef__-aiThinkingEnabled"
+      preference="aiThinkingEnabled"
+    ></html:input>
+    <html:label
+      for="zotero-prefpane-__addonRef__-aiThinkingEnabled"
+      style="margin-left: 6px"
+    >启用模型思考/推理</html:label>
+  </hbox>
+  <hbox style="margin-top: 6px; margin-left: 22px" align="center">
+    <html:label
+      for="zotero-prefpane-__addonRef__-aiThinkingLevel"
+      style="margin-right: 8px"
+    >思考程度：</html:label>
+    <menulist
+      id="zotero-prefpane-__addonRef__-aiThinkingLevel"
+      editable="true"
+      preference="aiThinkingLevel"
+      flex="1"
+      style="min-width: 160px"
+    >
+      <menupopup>
+        <menuitem label="low" value="low" />
+        <menuitem label="medium" value="medium" />
+        <menuitem label="high" value="high" />
+        <menuitem label="xhigh" value="xhigh" />
+        <menuitem label="8000 tokens" value="8000" />
+        <menuitem label="16000 tokens" value="16000" />
+      </menupopup>
+    </menulist>
+  </hbox>
+  <html:label style="color: var(--fill-secondary); font-size: 11px; margin-left: 22px">
+    默认关闭（不传思考参数）。勾选后可设置 low/medium/high（reasoning_effort）或数字 budget_tokens。不支持的接口会忽略。
+  </html:label>
 
   <hbox style="margin-top: 12px">
     <html:label for="zotero-prefpane-__addonRef__-aiMaxTokens">Max Output Tokens:</html:label>
@@ -224,6 +286,26 @@
   <html:label style="color: var(--fill-secondary); font-size: 11px;">
     较低的值（如0.3）使翻译更稳定，较高的值（如0.8）使翻译更多样
   </html:label>
+</groupbox>
+
+<!-- 插件设置 -->
+<groupbox>
+  <label><html:h2>插件设置</html:h2></label>
+
+  <hbox style="margin-top: 12px" align="center">
+    <html:input
+      type="checkbox"
+      id="zotero-prefpane-__addonRef__-blockHighlightEnabled"
+      preference="blockHighlightEnabled"
+    ></html:input>
+    <html:label
+      for="zotero-prefpane-__addonRef__-blockHighlightEnabled"
+      style="margin-left: 6px"
+    >启用阅读面板块高亮</html:label>
+  </hbox>
+  <html:label
+    style="color: var(--fill-secondary); font-size: 11px; margin-left: 22px"
+  >关闭后悬停不再高亮、也不向 PDF 镜像；仅在点击时高亮对应块。</html:label>
 </groupbox>
 
 <vbox>

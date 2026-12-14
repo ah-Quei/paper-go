@@ -34,6 +34,7 @@ import {
   type ReaderThemeColors,
 } from "./reader-theme";
 import { getPanelAIConfig } from "./ai-settings";
+import { getPref } from "../utils/prefs";
 import {
   loadPaperTranslationCache,
   savePaperTranslationCache,
@@ -74,6 +75,8 @@ interface ReaderSession {
   injecting: boolean;
   /** Poll timer that cleans up when the reader tab is closed. */
   closePollTimer: ReturnType<typeof setInterval> | null;
+  /** Flash-mode timeout for click highlight (when block highlight is off). */
+  _pdfFlashTimer?: ReturnType<typeof setTimeout>;
   /** Unsubscribe from PDF reader theme changes. */
   unwatchTheme: (() => void) | null;
   lastTheme: ReaderThemeColors | null;
@@ -158,6 +161,16 @@ function attachPanelBridge(session: ReaderSession): void {
       ztoolkit.log("[MinerU] panelClickBlock received, blockId:", msg.blockId);
       setOverlayPinned(session.reader, msg.blockId);
       ztoolkit.log("[MinerU] setOverlayPinned done");
+    } else if (msg.type === "panelFlashBlock") {
+      // Panel block clicked in flash mode → briefly pin/scroll then clear.
+      const blockId = Number(msg.blockId);
+      setOverlayPinned(session.reader, blockId);
+      if (session._pdfFlashTimer) clearTimeout(session._pdfFlashTimer);
+      session._pdfFlashTimer = setTimeout(() => {
+        session._pdfFlashTimer = undefined;
+        setOverlayPinned(session.reader, null);
+        setOverlayHover(session.reader, null);
+      }, 600);
     } else if (msg.type === "reprocess") {
       // Panel: force full re-parse (wipe cache + MinerU API + code refine).
       ztoolkit.log("[MinerU] reprocess requested for itemID=", session.itemID);
@@ -269,6 +282,8 @@ function injectPaperDataIntoIframe(session: ReaderSession): void {
     const theme = getActiveReaderTheme(session.win);
     session.lastTheme = theme;
     pd.readerTheme = theme;
+    // Panel block hover/click highlight preference.
+    pd.blockHighlightEnabled = getPref("blockHighlightEnabled") !== false;
     return pd;
   };
 
@@ -430,6 +445,22 @@ export async function attachToReader(
       onBoxClick: (blockId: number) => {
         ztoolkit.log("[MinerU] onBoxClick callback fired, blockId:", blockId);
         ztoolkit.log("[MinerU] session?", !!session, "panelIframe?", !!session?.panelIframe);
+        const hlOn = getPref("blockHighlightEnabled") !== false;
+        if (!hlOn) {
+          // Flash mode: briefly highlight PDF overlay + panel, then clear.
+          setOverlayPinned(reader, blockId, true);
+          session?.panelIframe?.contentWindow?.postMessage(
+            { type: "pdfClickBlock", blockId },
+            "*",
+          );
+          if (session._pdfFlashTimer) clearTimeout(session._pdfFlashTimer);
+          session._pdfFlashTimer = setTimeout(() => {
+            session._pdfFlashTimer = undefined;
+            setOverlayPinned(reader, null);
+            setOverlayHover(reader, null);
+          }, 600);
+          return;
+        }
         setOverlayPinned(reader, blockId, true);
         ztoolkit.log("[MinerU] setOverlayPinned done, posting message to panel...");
         session?.panelIframe?.contentWindow?.postMessage(
@@ -440,6 +471,7 @@ export async function attachToReader(
       },
       // overlay box hovered → highlight + tell panel to highlight (no scroll)
       onBoxHover: (blockId: number) => {
+        if (getPref("blockHighlightEnabled") === false) return; // hover disabled
         setOverlayHover(reader, blockId);
         session?.panelIframe?.contentWindow?.postMessage(
           { type: "pdfHoverBlock", blockId },
@@ -448,6 +480,7 @@ export async function attachToReader(
       },
       // overlay box hover left → clear + tell panel to clear (respect pinned)
       onBoxLeave: () => {
+        if (getPref("blockHighlightEnabled") === false) return; // hover disabled
         setOverlayHover(reader, null);
         session?.panelIframe?.contentWindow?.postMessage(
           { type: "pdfLeaveHover" },

@@ -83,7 +83,7 @@ export async function saveConfig(patch: ConfigPatch): Promise<ServerConfig> {
       String(value).trim() === ""
     )
       continue;
-    (next as Record<string, unknown>)[key] = value;
+    (next as unknown as Record<string, unknown>)[key] = value;
   }
   cache = next;
   await mkdir(dirname(configPath), { recursive: true });

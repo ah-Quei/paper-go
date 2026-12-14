@@ -1,0 +1,23 @@
+# PaperGo Web — docker compose 启动
+#
+#   docker compose up -d --build
+#   # → http://localhost:8780
+#
+# 首次打开网页右上角「设置」填写 MinerU Token（保存在 papergo-data 卷里）。
+# 查看日志：docker compose logs -f
+# 停止：docker compose down（加 -v 连数据一起删）
+
+services:
+  papergo:
+    build: .
+    image: papergo-web:latest
+    container_name: papergo-web
+    ports:
+      - "8780:8780" # 左侧端口可改，比如 "9000:8780"
+    volumes:
+      - papergo-data:/data # config.json + 论文缓存 + 翻译缓存
+    restart: unless-stopped
+
+volumes:
+  papergo-data:
+    name: papergo-data

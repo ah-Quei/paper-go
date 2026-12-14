@@ -25,28 +25,47 @@ function onHostMessage(event) {
     return;
   }
 
+  const hoverOn = state.data?.blockHighlightEnabled !== false;
+
   if (msg.type === "highlightBlock" || msg.type === "pdfClickBlock") {
-    // PDF box clicked → pin + scroll content panel + highlight.
-    // Merge fragments without their own content el fall back to the partner.
+    // PDF box clicked → always scroll markdown to center.
+    // Highlight behavior depends on blockHighlightEnabled:
+    //   ON  → pin (long-term highlight)
+    //   OFF → flash briefly then clear (no long-term pin)
     const idNum = Number(msg.blockId);
-    state.pinnedId = idNum;
-    setActiveClasses(idNum);
+    if (state._pdfFlashTimer) {
+      clearTimeout(state._pdfFlashTimer);
+      state._pdfFlashTimer = null;
+    }
+
+    if (hoverOn) {
+      state.pinnedId = idNum;
+      setActiveClasses(idNum);
+    } else {
+      state.pinnedId = null;
+      setActiveClasses(idNum);
+      state._pdfFlashTimer = setTimeout(() => {
+        state._pdfFlashTimer = null;
+        if (state.pinnedId === null) setActiveClasses(null);
+      }, 600);
+    }
+
+    // Scroll is independent of highlight mode (same as default).
     const rec = resolveContentRecord(idNum);
     if (rec?.el) {
-      // Single rAF so layout sees the new active class; avoid double scrollInstant
-      // (was causing a visible two-step jump).
       requestAnimationFrame(() => scrollInstant(rec.el, "center"));
     } else {
       console.warn("[Panel] Block not found (no content/partner):", idNum);
     }
   } else if (msg.type === "pdfHoverBlock") {
+    if (!hoverOn) return; // only hover highlight disabled
     setActiveClasses(Number(msg.blockId));
   } else if (msg.type === "pdfLeaveHover") {
+    if (!hoverOn) return; // only hover highlight disabled
     if (state.pinnedId !== null) setActiveClasses(state.pinnedId);
     else setActiveClasses(null);
   }
 }
-
 
 function postToHost(msg) {
   const targets = [];
@@ -66,4 +85,3 @@ function postToHost(msg) {
     }
   }
 }
-

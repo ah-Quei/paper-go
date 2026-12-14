@@ -12,7 +12,6 @@
 import {
   buildPrompts,
   contentHashOf,
-  createBlockAccumulator,
   extractTranslatableBlocks,
   filterEmptyBlocks,
   hashString,
@@ -22,98 +21,53 @@ import {
 } from "../../userscript/src/translate";
 import type { PaperData } from "../../userscript/src/paper-data";
 import type { Viewer } from "./reader/viewer";
-import { getTranslation, saveTranslation, translateViaServer } from "./api";
 import type { ServerSettings } from "./api";
-
-export interface TranslateRun {
-  paperId: string;
-  data: PaperData;
-  settings: ServerSettings;
-  onBlock?: (done: number, total: number) => void;
-}
+import type { TranslationStartPayload } from "../server/translation";
 
 /**
- * Cache key for one paper's translation. `t2` retires records written by the
- * first streaming implementation, which could store a block's opening snapshot
- * instead of its finished translation.
+ * Cache key for one paper's translation. `t3` retires records written before
+ * standalone equation blocks were excluded from translation.
  */
 export function translationCacheKey(
   paperId: string,
   blocks: TranslatableBlock[],
   settings: Pick<ServerSettings, "aiModelId" | "aiTranslationPrompt">,
 ): string {
-  return `t2:${paperId}:${hashString(blocks.map((b) => b.content).join(""))}:${settings.aiModelId}:${hashString(settings.aiTranslationPrompt || "")}`;
-}
-
-export interface TranslateResult {
-  blocks: TranslatedBlock[];
-  fromCache: boolean;
+  return `t3:${paperId}:${hashString(blocks.map((b) => b.content).join(""))}:${settings.aiModelId}:${hashString(settings.aiTranslationPrompt || "")}`;
 }
 
 /**
- * Translate the whole paper. Returns the block list; throws with a readable
- * message on failure. A server-cached translation for the same key short-
- * circuits the model call entirely.
+ * Pack the shared translation protocol into a durable server job request.
+ * The browser sends this once; the server keeps working after navigation or
+ * refresh, so no model stream is tied to the page lifecycle.
  */
-export async function runTranslation(
-  run: TranslateRun,
-): Promise<TranslateResult> {
-  const { paperId, data, settings } = run;
-  const all = extractTranslatableBlocks(data.blocks);
-  const blocks = filterEmptyBlocks(all);
+export function buildTranslationPayload(
+  paperId: string,
+  data: PaperData,
+  settings: ServerSettings,
+): TranslationStartPayload {
+  const blocks = filterEmptyBlocks(extractTranslatableBlocks(data.blocks));
   if (!blocks.length) throw new Error("没有可翻译的块");
-
-  const key = translationCacheKey(paperId, blocks, settings);
-  const cached = await getTranslation(paperId);
-  if (
-    cached?.key === key &&
-    Array.isArray(cached.blocks) &&
-    cached.blocks.length
-  )
-    return { blocks: cached.blocks as TranslatedBlock[], fromCache: true };
-
   const { system, user } = buildPrompts(blocks, data, settings);
-  const acc = createBlockAccumulator({
+  return {
+    system,
+    user,
     totalBlocks: blocks.length,
-    onBlock: (_id, _text, pct) =>
-      run.onBlock?.(Math.round((pct / 100) * blocks.length), blocks.length),
-  });
-  await translateViaServer(
-    { system, user, maxTokens: settings.aiMaxTokens },
-    (chunk) => acc.consume(chunk),
-  );
-  acc.consume("", true);
-
-  const missing = blocks.filter(
-    (b) => !b.skipTranslation && !(acc.results.get(b.id) || "").trim(),
-  );
-  if (missing.length)
-    throw new Error(
-      `翻译不完整：还有 ${missing.length} 个块没有译文（可能达到 max_tokens 上限，可在设置里调大后重试）`,
-    );
-
-  const translated: TranslatedBlock[] = blocks.map((b) => {
-    const text = (acc.results.get(b.id) || "").trim();
-    return {
-      blockId: b.id,
-      originalId: b.originalId,
-      type: b.type,
-      paperType: b.paperType,
-      translatedText: b.skipTranslation ? "" : text,
-      skipTranslation: !!b.skipTranslation,
-      hasTranslation: !!b.skipTranslation || (!!text && text !== b.content),
-    };
-  });
-
-  await saveTranslation(paperId, {
-    key,
-    modelId: settings.aiModelId,
-    promptHash: hashString(settings.aiTranslationPrompt || ""),
-    contentHash: contentHashOf(blocks),
-    timestamp: Date.now(),
-    blocks: translated,
-  });
-  return { blocks: translated, fromCache: false };
+    maxTokens: settings.aiMaxTokens,
+    blocks: blocks.map((block) => ({
+      id: block.id,
+      originalId: block.originalId,
+      type: block.type,
+      paperType: block.paperType,
+      skipTranslation: !!block.skipTranslation,
+    })),
+    cache: {
+      key: translationCacheKey(paperId, blocks, settings),
+      modelId: settings.aiModelId,
+      promptHash: hashString(settings.aiTranslationPrompt || ""),
+      contentHash: contentHashOf(blocks),
+    },
+  };
 }
 
 /** Swap every block between its original HTML and its translation. */

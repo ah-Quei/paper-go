@@ -54,7 +54,8 @@ export function notify(
   const el = document.createElement("div");
   el.className = `pg-toast pg-toast-${type}`;
   el.setAttribute("role", type === "error" ? "alert" : "status");
-  const glyph = type === "error" ? "alert" : type === "success" ? "check" : "info";
+  const glyph =
+    type === "error" ? "alert" : type === "success" ? "check" : "info";
   el.innerHTML = `<span class="pg-toast-icon">${icon(glyph, "sm")}</span><span class="pg-toast-msg"></span>`;
   const slot = el.querySelector(".pg-toast-msg") as HTMLElement;
   slot.textContent = message;

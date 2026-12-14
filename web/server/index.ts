@@ -35,6 +35,7 @@ import {
   saveConfig,
 } from "./config";
 import { JobManager } from "./jobs";
+import { runVisionRepair } from "./repair";
 
 const __dir = __dirname;
 const DATA_DIR = process.env.DATA_DIR || join(__dir, "..", "data");
@@ -148,6 +149,63 @@ async function handleApi(
     return sendJson(res, 200, publicConfig());
   }
 
+  // ---- model discovery (key never leaves the server) ----
+  if (method === "POST" && path === "/api/models") {
+    const body = await readJson(req);
+    const cfg = getConfig();
+    const key = String(body?.apiKey || "").trim() || cfg.aiApiKey;
+    if (!key)
+      return sendJson(res, 400, {
+        error: "请先填写 AI API Key，再获取模型列表",
+      });
+    const base = String(body?.baseUrl || cfg.aiBaseUrl || "")
+      .trim()
+      .replace(/\/$/, "");
+    if (!base) return sendJson(res, 400, { error: "AI Base URL 为空" });
+    let parsed: URL;
+    try {
+      parsed = new URL(base);
+      if (!/^https?:$/.test(parsed.protocol)) throw new Error("bad protocol");
+    } catch {
+      return sendJson(res, 400, {
+        error: "AI Base URL 不是有效的 http(s) 地址",
+      });
+    }
+    try {
+      const upstream = await fetch(`${base}/models`, {
+        headers: {
+          Authorization: `Bearer ${key}`,
+          Accept: "application/json",
+        },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!upstream.ok)
+        return sendJson(res, 502, {
+          error: `获取模型失败 HTTP ${upstream.status}：${(await upstream.text()).slice(0, 200)}`,
+        });
+      const payload: any = await upstream.json();
+      const rows = Array.isArray(payload?.data)
+        ? payload.data
+        : Array.isArray(payload?.models)
+          ? payload.models
+          : [];
+      const models: string[] = [
+        ...new Set<string>(
+          rows
+            .map((row: any) =>
+              typeof row === "string" ? row : String(row?.id || "").trim(),
+            )
+            .filter(Boolean),
+        ),
+      ].sort((a, b) => a.localeCompare(b));
+      return sendJson(res, 200, { models });
+    } catch (e) {
+      return sendJson(res, 502, {
+        error: `获取模型失败：${(e as Error).message}`,
+      });
+    }
+  }
+
   // ---- translate (SSE proxy) ----
   if (method === "POST" && path === "/api/translate") {
     const body = await readJson(req);
@@ -247,6 +305,30 @@ async function handleApi(
       const record = await jobs.getTranslation(id);
       return sendJson(res, 200, record || null);
     }
+    if (method === "GET" && sub === "repairs") {
+      const repairs = await jobs.getRepairs(id);
+      return sendJson(res, 200, repairs);
+    }
+    if (method === "POST" && sub === "repair") {
+      const payload = await readJson(req, 8 * 1024 * 1024);
+      if (!payload?.image?.startsWith("data:image/"))
+        return sendJson(res, 400, { error: "缺少有效的 PDF 截图" });
+      if (!Number.isFinite(payload?.blockId))
+        return sendJson(res, 400, { error: "无效的内容块" });
+      const record = await runVisionRepair(payload);
+      await jobs.saveRepair(id, record);
+      return sendJson(res, 200, record);
+    }
+    if (method === "POST" && sub === "translate") {
+      const payload = await readJson(req, 4 * 1024 * 1024);
+      const job = await jobs.startTranslation(id, payload);
+      return sendJson(res, 200, job);
+    }
+    if (method === "GET" && sub === "translate") {
+      const job = await jobs.getTranslationJob(id);
+      if (!job) return sendJson(res, 404, { error: "没有翻译任务" });
+      return sendJson(res, 200, job);
+    }
     if (method === "PUT" && sub === "translation") {
       const record = await readJson(req, 8 * 1024 * 1024);
       if (!record?.key)
@@ -295,11 +377,15 @@ async function serveStatic(
     }
   }
   const ext = filePath.slice(filePath.lastIndexOf(".")).toLowerCase();
-  // Shell and app bundles change on every build — never make the user hard-refresh.
+  // Shell and app bundles change on every build — never let a stale tab keep
+  // the previous UI after a rebuild.
   const noStore = isIndex || ext === ".css" || ext === ".js";
   res.writeHead(200, {
     "Content-Type": MIME[ext] || "application/octet-stream",
-    "Cache-Control": noStore ? "no-cache" : "public, max-age=3600",
+    "Cache-Control": noStore
+      ? "no-store, no-cache, must-revalidate"
+      : "public, max-age=3600",
+    ...(noStore ? { Pragma: "no-cache", Expires: "0" } : {}),
   });
   createReadStream(filePath).pipe(res);
 }

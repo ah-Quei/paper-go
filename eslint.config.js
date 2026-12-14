@@ -7,6 +7,21 @@ export default zotero({
   // unused-vars false positives for this tree only.
   overrides: [
     {
+      // Userscript build scripts are Node ESM run by `node` directly.
+      // web/build.mjs + web/test/e2e.mjs are the same shape (Node ESM, no DOM).
+      files: ["userscript/**/*.mjs", "web/**/*.mjs", "scripts/**/*.mjs"],
+      languageOptions: {
+        globals: {
+          process: "readonly",
+          console: "readonly",
+          Buffer: "readonly",
+          fetch: "readonly",
+          setTimeout: "readonly",
+          URL: "readonly",
+        },
+      },
+    },
+    {
       files: ["addon/content/panel/**/*.js"],
       rules: {
         // Cross-file globals (shared → render → host → translate → main).

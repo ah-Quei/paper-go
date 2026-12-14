@@ -19,6 +19,8 @@
  * callbacks (via Cu.exportFunction).
  */
 
+import { getPref } from "../utils/prefs";
+
 const OVERLAY_CLASS = "mineru-overlay";
 const BOX_CLASS = "mineru-block-box";
 const STYLE_ID = "mineru-overlay-style";
@@ -455,6 +457,14 @@ function makeHooks(cw: any, state: OverlayState): any {
     getPinned: () => (state.pinnedId === null ? -1 : state.pinnedId),
     getHover: () => (state.hoverId === null ? -1 : state.hoverId),
     setHover: (id: number) => {
+      // When block highlight is off: ignore hover enter/leave so PDF boxes
+      // themselves never light up on mouse move. Click flash still uses pin.
+      if (getPref("blockHighlightEnabled") === false) {
+        if (state.hoverId !== null) {
+          state.hoverId = null;
+        }
+        return;
+      }
       state.hoverId = id === -1 ? null : id;
       if (id !== -1) state.onBoxHover(id);
       else state.onBoxLeave();

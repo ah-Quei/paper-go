@@ -84,7 +84,13 @@ async function buildSeed() {
 /* ---------------- mock MinerU + mock LLM ---------------- */
 
 function startMock(zipPath) {
-  const state = { uploads: 0, uploadedBytes: 0, llmCalls: 0 };
+  const state = {
+    uploads: 0,
+    uploadedBytes: 0,
+    llmCalls: 0,
+    modelCalls: 0,
+    repairCalls: 0,
+  };
   const server = createServer((req, res) => {
     const url = new URL(req.url, `http://127.0.0.1:${MOCK_PORT}`);
     const send = (obj, status = 200) => {
@@ -143,18 +149,49 @@ function startMock(zipPath) {
       });
       return;
     }
+    if (req.method === "GET" && url.pathname === "/v1/models") {
+      state.modelCalls++;
+      return send({
+        data: [
+          { id: "mock-model" },
+          { id: "mock-model-2" },
+          { id: "mock-reasoner" },
+        ],
+      });
+    }
     // Mock LLM: echo one <block> back per requested block id (SSE).
     if (req.method === "POST" && url.pathname === "/v1/chat/completions") {
-      state.llmCalls++;
       const chunks = [];
       req.on("data", (c) => chunks.push(c));
-      req.on("end", () => {
+      req.on("end", async () => {
         const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        const userMessage = body.messages.find((m) => m.role === "user");
+        const hasImage =
+          Array.isArray(userMessage?.content) &&
+          userMessage.content.some((part) => part.type === "image_url");
+        if (hasImage) {
+          state.repairCalls++;
+          await sleep(100);
+          return send({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify(
+                    JSON.stringify({ content: " repaired text " }),
+                  ),
+                },
+              },
+            ],
+          });
+        }
         const user =
-          body.messages.find((m) => m.role === "user")?.content || "";
+          typeof userMessage?.content === "string" ? userMessage.content : "";
+        state.llmCalls++;
         const ids = [...user.matchAll(/<block id="(\d+)"/g)].map((m) =>
           Number(m[1]),
         );
+        // Make the background job observably asynchronous.
+        await sleep(300);
         res.writeHead(200, {
           "Content-Type": "text/event-stream",
           "Cache-Control": "no-cache",
@@ -280,6 +317,30 @@ async function main() {
       saved.aiModelId === "mock-model-2" && saved.aiApiKeySet === true,
     );
 
+    const modelsRes = await fetch(`${BASE}/api/models`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        baseUrl: `http://127.0.0.1:${MOCK_PORT}/v1`,
+        apiKey: "mock-ai-key",
+      }),
+    });
+    const modelsBody = await modelsRes.json();
+    check(
+      "模型列表接口",
+      modelsRes.ok &&
+        modelsBody.models.includes("mock-model") &&
+        modelsBody.models.includes("mock-reasoner") &&
+        state.modelCalls === 1,
+      `models=${modelsBody.models?.length}`,
+    );
+    const modelsNoKey = await fetch(`${BASE}/api/models`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ baseUrl: "not-a-url" }),
+    });
+    check("模型列表接口拒绝无效 Base URL", modelsNoKey.status === 400);
+
     /* ---- 3. upload + pipeline ---- */
     if (seed) {
       const pdf = await readFile(seed.pdfPath);
@@ -393,7 +454,46 @@ async function main() {
         `title="${meta?.title?.slice(0, 30)}…" pages=${meta?.numPages}`,
       );
 
-      /* ---- 7. translation cache round-trip ---- */
+      /* ---- 7. vision repair cache ---- */
+      const repairRes = await fetch(`${BASE}/api/papers/${id}/repair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          blockId: 123,
+          kind: "text",
+          original: "bad\uFFFDtext",
+          image:
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=",
+        }),
+      });
+      const repair = await repairRes.json();
+      check(
+        "视觉校对接口",
+        repairRes.ok &&
+          repair.content === "repaired text" &&
+          repair.blockId === 123 &&
+          state.repairCalls === 1,
+      );
+      const repairs = await (
+        await fetch(`${BASE}/api/papers/${id}/repairs`)
+      ).json();
+      check(
+        "视觉校对结果缓存",
+        Array.isArray(repairs) && repairs[0]?.blockId === 123,
+      );
+      const badRepair = await fetch(`${BASE}/api/papers/${id}/repair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          blockId: 1,
+          kind: "text",
+          original: "x",
+          image: "no",
+        }),
+      });
+      check("视觉校对拒绝无效截图", badRepair.status === 400);
+
+      /* ---- 8. translation cache round-trip ---- */
       const trPut = await fetch(`${BASE}/api/papers/${id}/translation`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -440,7 +540,7 @@ async function main() {
       });
       check("翻译接口参数校验 400", sseErr.status === 400);
 
-      /* ---- 8b. client translation flow (web/src/translate.ts, real code) ---- */
+      /* ---- 8b. durable background translation (real client packer) ---- */
       globalThis.__PAPERGO_API_BASE__ = BASE;
       const { mod: webTr } = await bundleForNode(
         "web/src/translate.ts",
@@ -451,30 +551,66 @@ async function main() {
         aiTranslationPrompt: "e2e-prompt",
         aiMaxTokens: 4096,
       };
-      const trResult = await webTr.runTranslation({
-        paperId: id,
-        data: assembled.data,
-        settings: trSettings,
-        onBlock: () => {},
-      });
-      check(
-        "客户端翻译：SSE → 块累积 → 返回",
-        Array.isArray(trResult.blocks) && trResult.blocks.length > 50,
-        `blocks=${trResult.blocks.length} fromCache=${trResult.fromCache}`,
+      const payload = webTr.buildTranslationPayload(
+        id,
+        assembled.data,
+        trSettings,
       );
+      const started = await (
+        await fetch(`${BASE}/api/papers/${id}/translate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        })
+      ).json();
       check(
-        "客户端翻译：译文内容正确",
-        trResult.blocks[0]?.translatedText === "【译】块 0",
-        `first="${trResult.blocks[0]?.translatedText}"`,
+        "后台翻译接口立即返回任务",
+        started.paperId === id &&
+          ["queued", "running", "done"].includes(started.status),
+        `status=${started.status}`,
       );
-      const trCached = await webTr.runTranslation({
-        paperId: id,
-        data: assembled.data,
-        settings: trSettings,
-      });
+
+      let translationJob = started;
+      for (let i = 0; i < 60; i++) {
+        if (
+          translationJob.status === "done" ||
+          translationJob.status === "error"
+        )
+          break;
+        await sleep(250);
+        translationJob = await (
+          await fetch(`${BASE}/api/papers/${id}/translate`)
+        ).json();
+      }
       check(
-        "客户端翻译：二次调用命中服务器缓存",
-        trCached.fromCache === true && state.llmCalls === 2,
+        "后台翻译任务完成",
+        translationJob.status === "done" &&
+          translationJob.completedBlocks === translationJob.totalBlocks,
+        translationJob.status === "error"
+          ? translationJob.error
+          : `${translationJob.completedBlocks}/${translationJob.totalBlocks}`,
+      );
+      const backgroundRecord = await (
+        await fetch(`${BASE}/api/papers/${id}/translation`)
+      ).json();
+      check(
+        "后台翻译结果写入缓存",
+        Array.isArray(backgroundRecord?.blocks) &&
+          backgroundRecord.blocks.length > 50 &&
+          backgroundRecord.blocks[0]?.translatedText === "【译】块 0",
+        `blocks=${backgroundRecord?.blocks?.length}`,
+      );
+
+      const attached = await (
+        await fetch(`${BASE}/api/papers/${id}/translate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        })
+      ).json();
+      check(
+        "刷新后重复提交接续同一任务且不重复调用模型",
+        attached.status === "done" && state.llmCalls === 2,
         `llmCalls=${state.llmCalls}`,
       );
 
@@ -487,9 +623,17 @@ async function main() {
     /* ---- 10. static ---- */
     const index = await fetch(`${BASE}/`);
     const indexHtml = await index.text();
-    check("首页 HTML", index.ok && indexHtml.includes("app.js"));
+    check(
+      "首页 HTML 带资产版本号",
+      index.ok && /app\.js\?v=[a-f0-9]{12}/.test(indexHtml),
+    );
     const appJs = await fetch(`${BASE}/app.js`);
-    check("客户端 bundle", appJs.ok && (await appJs.text()).length > 10_000);
+    check(
+      "客户端 bundle 禁止缓存",
+      appJs.ok &&
+        (await appJs.text()).length > 10_000 &&
+        /no-store/.test(appJs.headers.get("cache-control") || ""),
+    );
     const pdfLib = await fetch(`${BASE}/lib/pdf.min.js`);
     check("vendor 库可访问", pdfLib.ok);
     const spa = await fetch(`${BASE}/#/read/abc`);

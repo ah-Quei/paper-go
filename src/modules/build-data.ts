@@ -67,6 +67,16 @@ function safeInt(v: any, defaultValue: number = 0): number {
 
 // ---------- text sanitization ----------
 
+/** MinerU sometimes leaves raw underscores inside \text{...}; KaTeX rejects
+ *  them even though they are meant as literal identifier characters. */
+function escapeTextCommandUnderscores(math: string): string {
+  return math.replace(
+    /\\text\s*\{([^{}]*)\}/g,
+    (_match, body: string) =>
+      `\\text{${body.replace(/\\?_/g, (m) => (m === "\\_" ? m : "\\_"))}}`,
+  );
+}
+
 /**
  * Escape HTML but preserve intended <sup>/<sub> tags and $...$ math (for KaTeX).
  * Uses a placeholder stash-and-restore strategy identical to the Python version.
@@ -86,9 +96,13 @@ function sanitizeText(text: string | undefined | null): string {
   //    HTML escaping and is restored as a literal $ (not math).
   text = text.replace(/\\\$/g, () => stash("$"));
   // 2) protect display math $$...$$ first (allow newlines)
-  text = text.replace(/\$\$([\s\S]+?)\$\$/g, (m) => stash(m));
+  text = text.replace(/\$\$([\s\S]+?)\$\$/g, (m) =>
+    stash(escapeTextCommandUnderscores(m)),
+  );
   // 3) protect inline math $...$ (non-greedy, no nested $, no newlines)
-  text = text.replace(/\$([^$\n]+?)\$/g, (m) => stash(m));
+  text = text.replace(/\$([^$\n]+?)\$/g, (m) =>
+    stash(escapeTextCommandUnderscores(m)),
+  );
   // 3) protect intended <sup>...</sup> and <sub>...</sub>
   text = text.replace(/<\/?su[bp]>/g, (m) => stash(m));
   // 4) remove Markdown escape backslashes that MinerU leaves in text fields
@@ -237,7 +251,7 @@ function renderBlock(b: any, dataDir: string): string {
 
   if (t === "equation") {
     // Display math: preserve the $$...$$ format for KaTeX
-    const text = b.text || "";
+    const text = escapeTextCommandUnderscores(b.text || "");
     return `<div class="equation">${text}</div>`;
   }
 

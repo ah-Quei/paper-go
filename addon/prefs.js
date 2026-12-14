@@ -70,3 +70,10 @@ pref(
 );
 pref("aiRetryCount", 3);
 pref("aiTemperature", 0.3);
+// When false, thinking params are not sent (default). Level is only used if true.
+pref("aiThinkingEnabled", false);
+// Model reasoning / thinking: low | medium | high | or token budget number
+pref("aiThinkingLevel", "medium");
+// Block hover/click highlight in the reader panel. Default on (legacy).
+// When off, only click highlights the block (no hover highlight, no hover→PDF mirror).
+pref("blockHighlightEnabled", true);

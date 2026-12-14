@@ -30,13 +30,15 @@
 
   color-scheme: light;
 
-  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino,
-    "Book Antiqua", Georgia, "Songti SC", "Noto Serif CJK SC",
-    "Source Han Serif SC", STSong, serif;
-  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+  --font-display:
+    "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia,
+    "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", STSong, serif;
+  --font-ui:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", Roboto, Helvetica, Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
-    "Liberation Mono", monospace;
+  --font-mono:
+    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono",
+    monospace;
 
   --r-sm: 3px;
   --r-md: 5px;
@@ -814,6 +816,50 @@ dialog.settings[open] {
   line-height: 1.6;
   color: var(--ink-3);
 }
+.field-hint-error {
+  color: var(--danger);
+}
+.field [hidden],
+.field-links [hidden] {
+  display: none !important;
+}
+.field-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 7px;
+}
+.field-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.field-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.field-link-muted {
+  color: var(--ink-3);
+}
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+.field-label-row > label {
+  margin-bottom: 0;
+}
+.btn-small {
+  min-height: 28px;
+  padding: 4px 9px;
+  font-size: 12px;
+}
 .field input[type="text"],
 .field input[type="password"],
 .field input[type="number"],
@@ -826,12 +872,17 @@ dialog.settings[open] {
   border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--ink);
+  -webkit-text-fill-color: var(--ink);
   font-family: inherit;
   font-size: 14px;
   line-height: 1.5;
   transition:
     border-color var(--dur) var(--ease),
     box-shadow var(--dur) var(--ease);
+}
+.field option {
+  background: var(--surface);
+  color: var(--ink);
 }
 .field textarea {
   min-height: 108px;

@@ -15,8 +15,9 @@
  */
 
 import { build } from "esbuild";
-import { mkdir, cp, rm, readFile } from "node:fs/promises";
+import { mkdir, cp, rm, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -55,9 +56,20 @@ await build({
 console.log("client → dist/public/app.js");
 
 /* ---- static shell ---- */
-await cp(join(here, "public/index.html"), join(pub, "index.html"));
+const indexPath = join(pub, "index.html");
+await cp(join(here, "public/index.html"), indexPath);
 await cp(join(here, "src/app.css"), join(pub, "app.css"));
 await cp(join(here, "src/reader/reader.css"), join(pub, "reader.css"));
+
+// Cache-bust the shell assets. Even a browser that cached the old index under a
+// previous deployment will request a new URL after it refreshes the document.
+let html = await readFile(indexPath, "utf8");
+for (const asset of ["app.js", "app.css", "reader.css"]) {
+  const bytes = await readFile(join(pub, asset));
+  const version = createHash("sha256").update(bytes).digest("hex").slice(0, 12);
+  html = html.replaceAll(`"${asset}"`, `"${asset}?v=${version}"`);
+}
+await writeFile(indexPath, html);
 
 /* ---- vendored libs ---- */
 const lib = join(pub, "lib");

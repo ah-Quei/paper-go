@@ -345,6 +345,10 @@ body {
 .block:hover {
   background: color-mix(in srgb, var(--c-meta) 8%, transparent);
 }
+/* When block hover highlight is disabled (prefs), only click/pin highlights. */
+body.hover-highlight-off .block:hover {
+  background: transparent;
+}
 .block.active,
 .block.pinned {
   background: color-mix(in srgb, var(--c-meta) 12%, transparent);
