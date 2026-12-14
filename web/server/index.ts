@@ -241,6 +241,9 @@ async function handleApi(
                 ? cfg.aiTemperature
                 : Number(body.temperature),
             stream: true,
+            ...(cfg.aiReasoningEffort && cfg.aiReasoningEffort !== "default"
+              ? { reasoning_effort: cfg.aiReasoningEffort }
+              : {}),
           }),
         },
       );

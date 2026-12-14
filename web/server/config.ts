@@ -26,6 +26,8 @@ export interface ServerConfig {
   aiModelId: string;
   aiMaxTokens: number;
   aiTemperature: number;
+  aiReasoningEffort: "default" | "low" | "medium" | "high" | "xhigh" | "max";
+  aiContextWindow: number;
   aiTranslationPrompt: string;
 }
 
@@ -44,6 +46,8 @@ const DEFAULTS: ServerConfig = {
   aiModelId: "deepseek-chat",
   aiMaxTokens: 16384,
   aiTemperature: 0.3,
+  aiReasoningEffort: "default",
+  aiContextWindow: 0,
   aiTranslationPrompt: DEFAULT_TRANSLATION_PROMPT,
 };
 
@@ -118,6 +122,8 @@ export function publicConfig(): Omit<
     aiModelId: c.aiModelId,
     aiMaxTokens: c.aiMaxTokens,
     aiTemperature: c.aiTemperature,
+    aiReasoningEffort: c.aiReasoningEffort,
+    aiContextWindow: c.aiContextWindow,
     aiTranslationPrompt: c.aiTranslationPrompt,
     mineruToken: mask(c.mineruToken),
     aiApiKey: mask(c.aiApiKey),

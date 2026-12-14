@@ -709,6 +709,25 @@ function settingsTemplate(s: ServerSettings): string {
           </div>
         </div>
 
+        <div class="field-row">
+          <div class="field">
+            <label for="set-ai-effort">思考程度</label>
+            <select id="set-ai-effort" name="aiReasoningEffort">
+              <option value="default">默认（不传参数）</option>
+              <option value="low">low</option>
+              <option value="medium">medium</option>
+              <option value="high">high</option>
+              <option value="xhigh">xhigh</option>
+              <option value="max">max</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="set-ai-context">上下文窗口（Token）</label>
+            <input id="set-ai-context" type="number" name="aiContextWindow" min="0" step="1024" placeholder="0 = 不限制" />
+            <p class="field-hint">设置后会在翻译时自动分批，避免超过模型上下文。</p>
+          </div>
+        </div>
+
         <div class="field">
           <label for="set-ai-prompt">翻译要求</label>
           <textarea id="set-ai-prompt" name="aiTranslationPrompt" rows="6" spellcheck="false"></textarea>
@@ -822,6 +841,11 @@ async function openSettings(): Promise<void> {
   );
   get<HTMLInputElement>("aiMaxTokens").value = String(s.aiMaxTokens);
   get<HTMLInputElement>("aiTemperature").value = String(s.aiTemperature);
+  get<HTMLSelectElement>("aiReasoningEffort").value =
+    s.aiReasoningEffort || "default";
+  get<HTMLInputElement>("aiContextWindow").value = String(
+    s.aiContextWindow || 0,
+  );
   get<HTMLTextAreaElement>("aiTranslationPrompt").value = s.aiTranslationPrompt;
   get<HTMLInputElement>("mineruToken").focus();
 
@@ -915,6 +939,10 @@ async function openSettings(): Promise<void> {
           aiMaxTokens:
             Number(get<HTMLInputElement>("aiMaxTokens").value) || 16384,
           aiTemperature: Number(get<HTMLInputElement>("aiTemperature").value),
+          aiReasoningEffort: get<HTMLSelectElement>("aiReasoningEffort")
+            .value as ServerSettings["aiReasoningEffort"],
+          aiContextWindow:
+            Number(get<HTMLInputElement>("aiContextWindow").value) || 0,
           aiTranslationPrompt: get<HTMLTextAreaElement>("aiTranslationPrompt")
             .value,
         });

@@ -44,6 +44,7 @@ export interface TranslationStartPayload {
   user: string;
   totalBlocks: number;
   maxTokens?: number;
+  contextWindow?: number;
   blocks: TranslationBlockMeta[];
   cache: TranslationCacheMeta;
 }
@@ -74,6 +75,71 @@ function parseCompletedBlocks(text: string): { id: number; content: string }[] {
   return blocks;
 }
 
+function estimateTokens(text: string): number {
+  // Conservative heuristic for mixed English + LaTeX academic text.
+  return Math.ceil(String(text || "").length / 2);
+}
+
+/** Split the packed prompt into batches that fit the configured context. */
+export function splitTranslationPrompt(
+  user: string,
+  contextWindow: number,
+  maxOutput: number,
+): string[] {
+  if (!contextWindow || contextWindow <= 0) return [user];
+  const budget = contextWindow - maxOutput - 2000;
+  if (budget < 4000)
+    throw new Error("上下文窗口太小，请调大 aiContextWindow 或调小 Max Tokens");
+
+  const matches = [
+    ...user.matchAll(/<block\s+id="\d+"[^>]*>[\s\S]*?<\/block>/g),
+  ];
+  if (!matches.length) return [user];
+  const head = user.slice(0, matches[0].index);
+  const tail = user.slice(
+    (matches[matches.length - 1].index || 0) +
+      matches[matches.length - 1][0].length,
+  );
+  const batches: string[][] = [];
+  let current: string[] = [];
+  let used = estimateTokens(head);
+
+  for (const match of matches) {
+    const block = match[0];
+    const tokens = estimateTokens(block);
+    if (tokens > budget)
+      throw new Error("单个内容块超过上下文预算，请调大上下文窗口");
+    if (current.length && used + tokens > budget) {
+      batches.push(current);
+      current = [];
+      used = estimateTokens(head);
+    }
+    current.push(block);
+    used += tokens;
+  }
+  if (current.length) batches.push(current);
+
+  return batches.map((blocks) => {
+    const count = blocks.length;
+    const batchHead = head
+      .replace(/共 \d+ 个块/g, `共 ${count} 个块`)
+      .replace(/全部 \d+ 个块/g, `全部 ${count} 个块`);
+    const batchTail = tail
+      .replace(/共 \d+ 个块/g, `共 ${count} 个块`)
+      .replace(/全部 \d+ 个块/g, `全部 ${count} 个块`);
+    return `${batchHead}\n\n${blocks.join("\n\n")}\n\n${batchTail}`;
+  });
+}
+
+function messageText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content))
+    return content
+      .map((part: any) => (typeof part?.text === "string" ? part.text : ""))
+      .join("");
+  return "";
+}
+
 export async function runTranslationTask(
   payload: TranslationStartPayload,
   onProgress: (completed: number, total: number) => void,
@@ -86,75 +152,96 @@ export async function runTranslationTask(
 
   const base = String(cfg.aiBaseUrl || "").replace(/\/$/, "");
   if (!base) throw new Error("AI Base URL 为空");
-
-  const upstream = await fetch(`${base}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${cfg.aiApiKey}`,
-      Accept: "text/event-stream",
-    },
-    signal: AbortSignal.timeout(30 * 60_000),
-    body: JSON.stringify({
-      model: cfg.aiModelId,
-      messages: [
-        { role: "system", content: payload.system },
-        { role: "user", content: payload.user },
-      ],
-      max_tokens: payload.maxTokens || cfg.aiMaxTokens,
-      temperature: cfg.aiTemperature,
-      stream: true,
-    }),
-  });
-
-  if (!upstream.ok || !upstream.body) {
-    const text = await upstream.text().catch(() => "");
-    throw new Error(
-      `AI 调用失败 HTTP ${upstream.status}：${text.slice(0, 300)}`,
-    );
-  }
+  const maxTokens = payload.maxTokens || cfg.aiMaxTokens;
+  const contextWindow = payload.contextWindow || cfg.aiContextWindow || 0;
+  const prompts = splitTranslationPrompt(
+    payload.user,
+    contextWindow,
+    maxTokens,
+  );
+  const reasoning =
+    cfg.aiReasoningEffort && cfg.aiReasoningEffort !== "default"
+      ? { reasoning_effort: cfg.aiReasoningEffort }
+      : {};
 
   const results = new Map<number, string>();
   const emitted = new Set<number>();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let full = "";
 
-  const emitCompleted = () => {
-    for (const block of parseCompletedBlocks(full)) {
-      if (emitted.has(block.id)) continue;
-      emitted.add(block.id);
-      results.set(block.id, block.content);
-      onProgress(emitted.size, payload.totalBlocks);
-    }
-  };
+  for (const prompt of prompts) {
+    const upstream = await fetch(`${base}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${cfg.aiApiKey}`,
+        Accept: "text/event-stream",
+      },
+      signal: AbortSignal.timeout(30 * 60_000),
+      body: JSON.stringify({
+        model: cfg.aiModelId,
+        messages: [
+          { role: "system", content: payload.system },
+          { role: "user", content: prompt },
+        ],
+        max_tokens: maxTokens,
+        temperature: cfg.aiTemperature,
+        stream: true,
+        ...reasoning,
+      }),
+    });
 
-  const consumeLine = (raw: string) => {
-    const line = raw.trim();
-    if (!line.startsWith("data:")) return;
-    const data = line.slice(5).trim();
-    if (!data || data === "[DONE]") return;
-    let json: any;
-    try {
-      json = JSON.parse(data);
-    } catch {
-      return;
+    if (!upstream.ok || !upstream.body) {
+      const text = await upstream.text().catch(() => "");
+      throw new Error(
+        `AI 调用失败 HTTP ${upstream.status}：${text.slice(0, 300)}`,
+      );
     }
-    const delta = json.choices?.[0]?.delta?.content;
-    if (!delta) return;
-    full += delta;
+
+    let full = "";
+    const emitCompleted = () => {
+      for (const block of parseCompletedBlocks(full)) {
+        if (emitted.has(block.id)) continue;
+        emitted.add(block.id);
+        results.set(block.id, block.content);
+        onProgress(emitted.size, payload.totalBlocks);
+      }
+    };
+
+    if (upstream.headers.get("content-type")?.includes("application/json")) {
+      const json: any = await upstream.json();
+      full = messageText(json?.choices?.[0]?.message?.content);
+      emitCompleted();
+      continue;
+    }
+
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const consumeLine = (raw: string) => {
+      const line = raw.trim();
+      if (!line.startsWith("data:")) return;
+      const data = line.slice(5).trim();
+      if (!data || data === "[DONE]") return;
+      let json: any;
+      try {
+        json = JSON.parse(data);
+      } catch {
+        return;
+      }
+      const delta = json.choices?.[0]?.delta?.content;
+      if (!delta) return;
+      full += delta;
+      emitCompleted();
+    };
+
+    for await (const chunk of upstream.body) {
+      buffer += decoder.decode(chunk, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      for (const line of lines) consumeLine(line);
+    }
+    buffer += decoder.decode();
+    if (buffer) consumeLine(buffer);
     emitCompleted();
-  };
-
-  for await (const chunk of upstream.body) {
-    buffer += decoder.decode(chunk, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() || "";
-    for (const line of lines) consumeLine(line);
   }
-  buffer += decoder.decode();
-  if (buffer) consumeLine(buffer);
-  emitCompleted();
 
   const missing = payload.blocks.filter(
     (block) => !block.skipTranslation && !(results.get(block.id) || "").trim(),

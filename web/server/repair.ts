@@ -129,6 +129,9 @@ export async function runVisionRepair(
           Math.min(Number(cfg.aiMaxTokens) || 8192, 16384),
         ),
         temperature: 0,
+        ...(cfg.aiReasoningEffort && cfg.aiReasoningEffort !== "default"
+          ? { reasoning_effort: cfg.aiReasoningEffort }
+          : {}),
       }),
     },
   );

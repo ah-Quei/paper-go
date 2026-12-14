@@ -109,18 +109,21 @@ web/
 
 ## 配置项（web/config.json）
 
-| 字段                  | 说明                                                |
-| --------------------- | --------------------------------------------------- |
-| `mineruToken`         | **必填**。mineru.net → User Center → API Token      |
-| `mineruModelVersion`  | `vlm`（默认，推荐）或 `pipeline`                    |
-| `mineruLanguage`      | `ch` / `en` …                                       |
-| `mineruOcr`           | 扫描版 PDF 必须开                                   |
-| `mineruTable/Formula` | 表格 / 公式识别开关                                 |
-| `aiBaseUrl`           | OpenAI 兼容端点，默认 `https://api.deepseek.com/v1` |
-| `aiApiKey`            | 翻译用；留空则翻译按钮不可用                        |
-| `aiModelId`           | 默认 `deepseek-chat`                                |
-| `aiMaxTokens`         | 默认 16384；译文被截断时调大                        |
-| `aiTranslationPrompt` | 翻译风格提示词，留空用内置默认（与插件/油猴同一份） |
+| 字段                  | 说明                                                       |
+| --------------------- | ---------------------------------------------------------- |
+| `mineruToken`         | **必填**。mineru.net → User Center → API Token             |
+| `mineruModelVersion`  | `vlm`（默认，推荐）或 `pipeline`                           |
+| `mineruLanguage`      | `ch` / `en` …                                              |
+| `mineruOcr`           | 扫描版 PDF 必须开                                          |
+| `mineruTable/Formula` | 表格 / 公式识别开关                                        |
+| `aiBaseUrl`           | OpenAI 兼容端点，默认 `https://api.deepseek.com/v1`        |
+| `aiApiKey`            | 翻译用；留空则翻译按钮不可用                               |
+| `aiModelId`           | 默认 `deepseek-chat`                                       |
+| `aiMaxTokens`         | 默认 16384；译文被截断时调大                               |
+| `aiTemperature`       | 默认 0.3                                                   |
+| `aiReasoningEffort`   | 默认 `default`（不传参数）；可选 low/medium/high/xhigh/max |
+| `aiContextWindow`     | 默认 0（不限制）；设置后翻译会自动分批                     |
+| `aiTranslationPrompt` | 翻译风格提示词，留空用内置默认（与插件/油猴同一份）        |
 
 设置弹窗里留空的密钥框 = 不修改；保存后密钥只回显掩码（`****abc`）。
 MinerU Token 旁有直接获取链接；AI 服务商支持 DeepSeek / OpenAI / SiliconFlow / OpenRouter / 自定义，
@@ -129,7 +132,7 @@ MinerU Token 旁有直接获取链接；AI 服务商支持 DeepSeek / OpenAI / S
 ## 测试
 
 ```bash
-npm run web:test        # 29 项断言，mock MinerU + mock LLM，真实结果 zip 来自本机 Zotero 缓存
+npm run web:test        # 35 项断言，mock MinerU + mock LLM，真实结果 zip 来自本机 Zotero 缓存
 npm run userscript:test # 油猴侧回归（重构后仍全绿）
 ```
 

@@ -25,15 +25,21 @@ import type { ServerSettings } from "./api";
 import type { TranslationStartPayload } from "../server/translation";
 
 /**
- * Cache key for one paper's translation. `t3` retires records written before
- * standalone equation blocks were excluded from translation.
+ * Cache key for one paper's translation. `t4` includes reasoning effort and
+ * context budget so changing either setting does not reuse an old translation.
  */
 export function translationCacheKey(
   paperId: string,
   blocks: TranslatableBlock[],
-  settings: Pick<ServerSettings, "aiModelId" | "aiTranslationPrompt">,
+  settings: Pick<
+    ServerSettings,
+    | "aiModelId"
+    | "aiTranslationPrompt"
+    | "aiReasoningEffort"
+    | "aiContextWindow"
+  >,
 ): string {
-  return `t3:${paperId}:${hashString(blocks.map((b) => b.content).join(""))}:${settings.aiModelId}:${hashString(settings.aiTranslationPrompt || "")}`;
+  return `t4:${paperId}:${hashString(blocks.map((b) => b.content).join(""))}:${settings.aiModelId}:${settings.aiReasoningEffort || "default"}:${settings.aiContextWindow || 0}:${hashString(settings.aiTranslationPrompt || "")}`;
 }
 
 /**
@@ -54,6 +60,7 @@ export function buildTranslationPayload(
     user,
     totalBlocks: blocks.length,
     maxTokens: settings.aiMaxTokens,
+    contextWindow: settings.aiContextWindow,
     blocks: blocks.map((block) => ({
       id: block.id,
       originalId: block.originalId,

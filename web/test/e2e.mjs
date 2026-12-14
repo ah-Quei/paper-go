@@ -90,6 +90,7 @@ function startMock(zipPath) {
     llmCalls: 0,
     modelCalls: 0,
     repairCalls: 0,
+    lastReasoningEffort: null,
   };
   const server = createServer((req, res) => {
     const url = new URL(req.url, `http://127.0.0.1:${MOCK_PORT}`);
@@ -187,6 +188,7 @@ function startMock(zipPath) {
         const user =
           typeof userMessage?.content === "string" ? userMessage.content : "";
         state.llmCalls++;
+        state.lastReasoningEffort = body.reasoning_effort || null;
         const ids = [...user.matchAll(/<block id="(\d+)"/g)].map((m) =>
           Number(m[1]),
         );
@@ -253,6 +255,8 @@ async function main() {
         aiBaseUrl: `http://127.0.0.1:${MOCK_PORT}/v1`,
         aiApiKey: "mock-ai-key",
         aiModelId: "mock-model",
+        aiReasoningEffort: "low",
+        aiContextWindow: 0,
       },
       null,
       2,
@@ -305,16 +309,28 @@ async function main() {
         settings.aiApiKeySet === true,
       `aiApiKey=${settings.aiApiKey}`,
     );
+    check(
+      "高级 AI 设置可读取",
+      settings.aiReasoningEffort === "low" && settings.aiContextWindow === 0,
+    );
     const saved = await (
       await fetch(`${BASE}/api/settings`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ aiModelId: "mock-model-2", aiApiKey: "" }),
+        body: JSON.stringify({
+          aiModelId: "mock-model-2",
+          aiApiKey: "",
+          aiReasoningEffort: "medium",
+          aiContextWindow: 128000,
+        }),
       })
     ).json();
     check(
       "PUT 更新 + 空密钥保持原值",
-      saved.aiModelId === "mock-model-2" && saved.aiApiKeySet === true,
+      saved.aiModelId === "mock-model-2" &&
+        saved.aiApiKeySet === true &&
+        saved.aiReasoningEffort === "medium" &&
+        saved.aiContextWindow === 128000,
     );
 
     const modelsRes = await fetch(`${BASE}/api/models`, {
@@ -599,6 +615,31 @@ async function main() {
           backgroundRecord.blocks.length > 50 &&
           backgroundRecord.blocks[0]?.translatedText === "【译】块 0",
         `blocks=${backgroundRecord?.blocks?.length}`,
+      );
+      check(
+        "思考程度参数传给模型",
+        state.lastReasoningEffort === "medium",
+        `reasoning_effort=${state.lastReasoningEffort}`,
+      );
+
+      const { mod: translationServer } = await bundleForNode(
+        "web/server/translation.ts",
+        "translation-server.mjs",
+      );
+      const sampleBlocks = Array.from(
+        { length: 20 },
+        (_, i) => `<block id="${i}">${"x".repeat(1000)}</block>`,
+      ).join("\n\n");
+      const samplePrompt = `共 20 个块\n${sampleBlocks}\n全部 20 个块`;
+      const batches = translationServer.splitTranslationPrompt(
+        samplePrompt,
+        12000,
+        4096,
+      );
+      check(
+        "上下文窗口会自动分批",
+        Array.isArray(batches) && batches.length > 1,
+        `batches=${batches.length}`,
       );
 
       const attached = await (

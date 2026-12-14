@@ -32,6 +32,8 @@ export interface ServerSettings {
   aiModelId: string;
   aiMaxTokens: number;
   aiTemperature: number;
+  aiReasoningEffort: "default" | "low" | "medium" | "high" | "xhigh" | "max";
+  aiContextWindow: number;
   aiTranslationPrompt: string;
 }
 
